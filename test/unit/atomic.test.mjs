@@ -134,6 +134,8 @@ describe('Atomic app-key storage backend', () => {
     Atomic._rs_init(rs);
     await rs.handlers.get('features-loaded')();
     assert.equal((await rs.remote.get('/notes/example')).body, 'one');
+    const restored = await rs.atomic.getNativeSession();
+    assert.equal(await restored.agent.getPublicKey(), selected.publicKey);
     await rs.remote.delete('/notes/example', { ifMatch: created.revision });
     assert.equal((await rs.remote.get('/notes/example')).statusCode, 404);
     assert.equal(requests.filter(([path]) => path === '/commit').length, 2);
@@ -144,6 +146,25 @@ describe('Atomic app-key storage backend', () => {
     Atomic._rs_init(rs);
     await rs.handlers.get('features-loaded')();
     assert.equal(rs.remote.connected, false);
+  });
+
+  it('provides a native session only for an approved connection and aborts it on disconnect', async () => {
+    const { rs, revokeWrite } = fixture();
+    await assert.rejects(rs.atomic.getNativeSession(), /not connected/);
+    const selected = await rs.atomic.requestAppKey('https://atomic.place', { drive: id, signal: new AbortController().signal });
+    await assert.rejects(rs.atomic.getNativeSession(), /not connected/);
+    await selected.waitForGrant();
+    const session = await rs.atomic.getNativeSession();
+    assert.equal(session.drive, id);
+    assert.equal(session.node, node);
+    assert.equal(await session.agent.getPublicKey(), selected.publicKey);
+    assert.equal(session.signal.aborted, false);
+    assert.equal(Object.hasOwn(session, 'keyPair'), false);
+    assert.equal(Object.isFrozen(session), true);
+    revokeWrite();
+    await assert.rejects(rs.atomic.getNativeSession(), /Approve Read and edit/);
+    await Atomic._rs_cleanup(rs);
+    assert.equal(session.signal.aborted, true);
   });
 
   it('stops an unapproved, cancelled key and continues to enforce revoked grants', async () => {

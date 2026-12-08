@@ -9,7 +9,7 @@ interface AtomicResource {
   save(): Promise<string>;
 }
 
-interface AtomicAgent {
+export interface AtomicAgent {
   subject: string;
   getPublicKey(): Promise<string>;
 }
@@ -37,6 +37,15 @@ export interface AtomicSDK {
   genesisSignerDid(certificate: unknown): string;
   signRequest(url: string, agent: AtomicAgent, headers: HeadersInit): Promise<HeadersInit>;
   server: { classes: { drive: string } };
+}
+
+/** Native graph access under the approved app identity, not an rs.js file scope. */
+export interface NativeAtomicSession {
+  readonly drive: string;
+  readonly node: string;
+  readonly agent: AtomicAgent;
+  /** Aborts when the rs.js connection is disconnected or replaced. */
+  readonly signal: AbortSignal;
 }
 
 export interface AtomicConnection {

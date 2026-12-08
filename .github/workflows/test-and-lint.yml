@@ -4,7 +4,7 @@ on:
   push:
     branches: [ master, stable, distribution ]
   pull_request:
-    branches: [ master, stable, distribution, review/storage-distribution-base ]
+    branches: [ master, stable, distribution, review/storage-distribution-base, feat/native-atomic-app-key ]
 
 permissions: {}
 

@@ -46,3 +46,21 @@ clients can still append competing revisions. The provider reports conflict
 instead of silently replacing either version. History is retained and reads
 can become expensive for large libraries. This experimental provider does not
 yet support public links.
+
+## Native Atomic graph access
+
+Apps that already understand Atomic Data can opt out of file emulation:
+
+```js
+const session = await rs.atomic.getNativeSession();
+const { agent, node, drive, signal } = session;
+// Use the app-local SDK to configure a native Store for node and drive.
+// Stop the Store and its network activity when signal aborts.
+```
+
+This returns the SDK Agent, not a raw key pair or a mutable connection
+record. The method revalidates the grant before returning and rejects when
+the connection is absent, disconnected or revoked. Native operations are
+authorized by Atomic's drive/resource permissions, not by rs.js module
+claims. The caller owns its native Store, database, subscriptions and
+cleanup. Existing file-based calls keep their original semantics.
