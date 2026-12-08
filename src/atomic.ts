@@ -1,4 +1,4 @@
-import { atomicClient, atomicDrive, atomicOrigin, AtomicGrantPending, type AtomicConnection, type AtomicSDK } from './atomic-client';
+import { atomicClient, atomicDrive, atomicOrigin, AtomicGrantPending, type AtomicConnection, type AtomicSDK, type NativeAtomicSession } from './atomic-client';
 import { documentHeads, documentRevision, validateDocumentPath, type DocumentRevision } from './document-ledger';
 import { decodeRecord, encodeRecord, type OneDriveRecord } from './onedrive-format';
 import { RemoteBase, type Remote, type RemoteResponse, type RemoteSettings } from './remote';
@@ -61,6 +61,32 @@ class Atomic extends RemoteBase implements Remote {
 
   getStorageIdentity(): string {
     return JSON.stringify([this.connection?.drive || '', window.location.host]);
+  }
+
+  /**
+   * Opt in to native Atomic graph access. This reuses the approved app identity
+   * and revalidates the drive grant; it never exposes the persisted key record.
+   * The returned SDK Agent signs as the app, not the owner. Native callers
+   * must observe the signal and stop their Store when it aborts. Atomic itself
+   * enforces access to resources; rs.js file module claims do not apply here.
+   */
+  async getNativeSession(): Promise<NativeAtomicSession> {
+    const { connection, client, lifetime } = this;
+    if (!this.connected || !connection || !client || !lifetime) {
+      throw new Error('Atomic is not connected.');
+    }
+    lifetime.signal.throwIfAborted();
+    await client.grant();
+    const sdk = await Atomic.loadSDK();
+    const agent = sdk.Agent.fromCryptoKeyPair(connection.keyPair, connection.agent);
+    if (sdk.agentSubjectFromPublicKey(await agent.getPublicKey()).subject !== agent.subject) {
+      throw new Error('The saved Atomic app key does not match its public identifier.');
+    }
+    lifetime.signal.throwIfAborted();
+    if (this.connection !== connection || this.lifetime !== lifetime || !this.connected) {
+      throw new Error('The Atomic connection changed.');
+    }
+    return Object.freeze({ drive: connection.drive, node: connection.node, agent, signal: lifetime.signal });
   }
 
   configure(settings: RemoteSettings): void {
