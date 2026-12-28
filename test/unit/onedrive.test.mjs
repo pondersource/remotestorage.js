@@ -5,6 +5,7 @@ import OneDrive from '../../build/onedrive.js';
 import { RemoteStorage } from '../../build/remotestorage.js';
 import { encodeName, decodeName, encodeRecord, decodeRecord } from '../../build/onedrive-format.js';
 import { jsonReadbackContract } from '../helpers/json-readback-contract.mjs';
+import { syncFolderListing } from '../helpers/sync-folder-listing.mjs';
 
 function fixture() {
   const calls = [], events = [];
@@ -205,7 +206,8 @@ describe('OneDrive experimental backend', function() {
     f.routes.set('https://graph.microsoft.com/v1.0/next', () => json({ value: [{ name: encodeName('x'), eTag: '"x1"' }] }));
     const result = await f.backend.get('/', { ifNoneMatch: 'root1' });
     expect(result.statusCode).to.equal(200);
-    expect(result.body.items).to.deep.equal({ 'notes/': { ETag: 'd1' }, x: { ETag: 'x1' } });
+    expect(result.body).to.deep.equal({ 'notes/': { ETag: 'd1' }, x: { ETag: 'x1' } });
+    expect(await syncFolderListing('/', result)).to.deep.equal(['notes/', 'x']);
     expect(f.backend.folderETagsAreRecursive).to.equal(false);
   });
 

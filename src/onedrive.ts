@@ -235,7 +235,7 @@ class OneDrive extends RemoteBase implements Remote {
         next = data['@odata.nextLink'];
       }
       return { statusCode: 200, revision: this.stripQuotes(item.eTag), contentType: 'application/ld+json',
-        body: { '@context': 'http://remotestorage.io/spec/folder-description', items } };
+        body: items };
     }
     if (item.folder) { return { statusCode: 404 }; }
     const downloadURL = new URL(item['@microsoft.graph.downloadUrl']);

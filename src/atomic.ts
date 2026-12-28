@@ -1,5 +1,5 @@
 import { atomicClient, atomicDrive, atomicOrigin, AtomicGrantPending, type AtomicConnection, type AtomicSDK } from './atomic-client';
-import { documentHeads, documentRevision, validateDocumentPath, type DocumentRevision } from './document-ledger';
+import { documentHeads, documentRevision, folderListing, validateDocumentPath, type DocumentRevision } from './document-ledger';
 import { decodeRecord, encodeRecord, type OneDriveRecord } from './onedrive-format';
 import { RemoteBase, type Remote, type RemoteResponse, type RemoteSettings } from './remote';
 import type RemoteStorage from './remotestorage';
@@ -174,7 +174,7 @@ class Atomic extends RemoteBase implements Remote {
     return this.client;
   }
 
-  private list(records: DocumentRevision[], path: string): RemoteResponse {
+  private list(records: DocumentRevision[], path: string, options: { ifNoneMatch?: string }): RemoteResponse {
     const entries = new Map<string, string[]>();
     for (const file of new Set(records.map(record => record.path))) {
       if (!file.startsWith(path) || !this.rs.access.checkPathPermission(file, 'r')) { continue; }
@@ -188,13 +188,12 @@ class Atomic extends RemoteBase implements Remote {
       entries.set(name, revisions);
     }
     const items = Object.fromEntries([...entries].map(([name, revisions]) => [name, { ETag: revisions.sort().join(',') }]));
-    return { statusCode: path !== '/' && !entries.size ? 404 : 200, contentType: 'application/ld+json',
-      body: { '@context': 'http://remotestorage.io/spec/folder-description', items } };
+    return path !== '/' && !entries.size ? { statusCode: 404 } : folderListing(items, options);
   }
 
   async get(path: string, options: { ifMatch?: string; ifNoneMatch?: string } = {}): Promise<RemoteResponse> {
     const records = await this.check(path, 'r').readRevisions();
-    if (path.endsWith('/')) { return this.list(records, path); }
+    if (path.endsWith('/')) { return this.list(records, path, options); }
     const heads = documentHeads(records, path);
     if (heads.length > 1) { return this.conflict(heads); }
     const head = heads[0];

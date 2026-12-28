@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { IDBFactory } from 'fake-indexeddb';
 import { Access } from '../../build/access.js';
 import Atomic from '../../build/atomic.js';
+import { syncFolderListing } from '../helpers/sync-folder-listing.mjs';
 
 const core = 'https://atomicdata.dev/properties/';
 const node = 'https://node1.atomicserver.eu';
@@ -126,7 +127,10 @@ describe('Atomic app-key storage backend', () => {
     const created = await rs.remote.put('/notes/example', 'one', 'text/plain', { ifNoneMatch: '*' });
     assert.equal(created.statusCode, 201);
     assert.equal((await rs.remote.get('/notes/example')).body, 'one');
-    assert.equal((await rs.remote.get('/notes/')).body.items.example.ETag, created.revision);
+    const listing = await rs.remote.get('/notes/');
+    assert.equal(listing.body.example.ETag, created.revision);
+    assert.deepEqual(await syncFolderListing('/notes/', listing), ['example']);
+    assert.deepEqual(await rs.remote.get('/notes/', { ifNoneMatch: listing.revision }), { statusCode: 304, revision: listing.revision });
     assert.equal((await rs.remote.put('/notes/example', 'wrong revision', 'text/plain', { ifMatch: 'other' })).statusCode, 412);
     assert.equal(revisions.length, 1);
 
