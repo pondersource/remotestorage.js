@@ -111,7 +111,7 @@ test('the real rs.js cache syncs offline edits and a new browser pulls them from
   await expect.poll(async () => (await fileBodies()).length, { timeout: 20000 }).toBe(0);
 });
 
-test('a lost creation acknowledgement exposes both conflict candidates without retrying create forever', async ({ page, context }) => {
+test('a lost creation acknowledgement gives the app both conflicting versions without retrying create forever', async ({ page, context }) => {
   await connect(page);
   await page.evaluate(() => {
     const request = rs.lws.request;
@@ -161,12 +161,8 @@ test('a lost creation acknowledgement exposes both conflict candidates without r
   expect(await page.evaluate(() => ({ puts: window.putAttempts, gets: window.getAttempts }))).toEqual({ puts: 1, gets: 1 });
   expect(await fileBodies('/notes/uncertain.txt')).toEqual(['foreign revision']);
 
-  // rs.js exposes the two versions; only an explicit application decision
-  // writes its chosen candidate back with the reviewed remote validator.
-  await page.evaluate(async () => {
-    const node = (await rs.sync.listInterruptedWrites()).find(node => node.path === '/notes/uncertain.txt');
-    await rs.sync.resolveInterruptedWrite(node.path, node.push.operation.id, 'local');
-  });
+  // The app gets both versions. Storing one of them settles the conflict.
+  await page.evaluate(() => notes.storeFile('text/plain', 'uncertain.txt', 'edited while offline'));
   await expect.poll(() => fileBodies('/notes/uncertain.txt'), { timeout: 20000 }).toEqual(['edited while offline']);
   await acknowledged(page, '/notes/uncertain.txt', 'edited while offline');
   await page.evaluate(() => notes.remove('uncertain.txt'));
@@ -323,7 +319,7 @@ test('a dead owner reads the unchanged base before conditionally sending the new
   await expect.poll(() => fileBodies(path)).toEqual([]);
 });
 
-for (const foreign of ['', 'foreign writer']) test('differing readback stays a durable reviewed conflict after reload: ' + JSON.stringify(foreign), async ({ page, context }) => {
+for (const foreign of ['', 'foreign writer']) test('another version found after a reload is an ordinary conflict: ' + JSON.stringify(foreign), async ({ page, context }) => {
   const path = '/notes/review.txt'; await connect(page);
   await page.evaluate(() => notes.storeFile('text/plain', 'review.txt', 'base'));
   await acknowledged(page, path, 'base');
@@ -336,52 +332,19 @@ for (const foreign of ['', 'foreign writer']) test('differing readback stays a d
   expect([200, 204]).toContain(changed.status);
   await page.reload(); await page.waitForFunction(() => window.ready === true); await page.evaluate(() => window.connectStorage());
   await expect.poll(() => page.evaluate(() => window.conflicts.length)).toBe(1);
-  let retained = await page.evaluate(async path => (await rs.sync.listInterruptedWrites()).find(node => node.path === path), path);
-  expect(retained.push.body).toBe('retained candidate');
-  expect(retained.push.operation.base.body).toBe('base');
-  expect(retained.push.operation.observed.body).toBe(foreign);
-  expect(mutations).toHaveLength(0);
-  // A second document must re-expose both candidates without guessing a winner.
-  await page.reload(); await page.waitForFunction(() => window.ready === true); await page.evaluate(() => window.connectStorage());
-  await expect.poll(() => page.evaluate(() => window.conflicts.length)).toBe(1);
   expect(await page.evaluate(() => window.conflicts[0])).toMatchObject({ oldValue: 'retained candidate', newValue: foreign, lastCommonValue: 'base' });
+  await acknowledged(page, path, foreign);
+  expect(await page.evaluate(() => rs.sync.listInterruptedWrites())).toEqual([]);
   expect(mutations).toHaveLength(0);
-  retained = await page.evaluate(async path => (await rs.sync.listInterruptedWrites()).find(node => node.path === path), path);
-  expect(await page.evaluate(async ({ path, id }) => rs.sync.retryInterruptedWrite(path, id).then(() => 'unexpected-success', error => error.code),
-    { path, id: retained.push.operation.id })).toBe('interrupted-write');
-  expect(mutations).toHaveLength(0);
-  if (foreign !== '') {
-    const name = await page.evaluate(({ path, destination }) => 'remotestorage:write:' + JSON.stringify([rs.local.sharedCacheId, destination, path]),
-      { path, destination: retained.push.operation.destination });
-    const holder = await context.newPage();
-    try {
-      await holder.goto(address); await holder.waitForFunction(() => window.ready === true);
-      await holder.evaluate(name => { navigator.locks.request(name, () => new Promise(resolve => { window.releaseReview = resolve; window.reviewHeld = true; })); }, name);
-      await holder.waitForFunction(() => window.reviewHeld);
-      await page.evaluate(({ path, id }) => {
-        window.resolution = rs.sync.resolveInterruptedWrite(path, id, 'remote').then(() => { window.selectionSucceeded = true; }, error => { window.selectionError = error.message; });
-      }, { path, id: retained.push.operation.id });
-      await expect.poll(() => page.evaluate(async name => (await navigator.locks.query()).pending.some(lock => lock.name === name), name)).toBe(true);
-      await page.evaluate(() => notes.storeFile('text/plain', 'review.txt', 'newer edit while waiting'));
-      await holder.evaluate(() => window.releaseReview());
-      await page.evaluate(() => window.resolution);
-      expect(await page.evaluate(() => window.selectionSucceeded)).toBeUndefined();
-      expect(await page.evaluate(() => window.selectionError)).toContain('needs review');
-      const latest = await page.evaluate(async path => (await rs.sync.listInterruptedWrites()).find(node => node.path === path), path);
-      expect(latest.local.body).toBe('newer edit while waiting');
-      expect(latest.push.body).toBe('retained candidate');
-      expect(mutations).toHaveLength(0);
-    } finally { await holder.close(); }
-  }
-  await page.evaluate(async ({ path, id, choice }) => rs.sync.resolveInterruptedWrite(path, id, choice),
-    { path, id: retained.push.operation.id, choice: foreign === '' ? 'local' : 'remote' });
-  if (foreign === '') { await acknowledged(page, path, 'retained candidate'); expect(mutations).toHaveLength(1); }
-  else { expect((await (await fetch(url)).text())).toBe(foreign); expect(mutations).toHaveLength(0); }
+  await page.evaluate(() => notes.storeFile('text/plain', 'review.txt', 'merged'));
+  await acknowledged(page, path, 'merged');
+  expect(await (await fetch(url)).text()).toBe('merged');
+  expect(mutations).toHaveLength(1);
   await page.evaluate(() => notes.remove('review.txt'));
   await expect.poll(() => fileBodies(path)).toEqual([]);
 });
 
-test('non-atomic missing creates stay parked until readback positively identifies the candidate', async ({ page, context, browser }) => {
+test('a new document that may still arrive is not sent again on a storage without atomic creates', async ({ page, context, browser }) => {
   const path = '/notes/non-atomic.txt'; await connect(page);
   await page.evaluate(() => {
     const request = rs.lws.request;
@@ -398,9 +361,10 @@ test('non-atomic missing creates stay parked until readback positively identifie
   context.on('request', request => { if (['POST', 'PUT'].includes(request.method()) && request.url().startsWith(external || storage.base)) mutations.push(request); });
   await page.reload(); await page.waitForFunction(() => window.ready === true);
   await page.evaluate(() => { Object.defineProperty(rs.lws, 'supportsAtomicCreate', { value: false }); return window.connectStorage(); });
-  await expect.poll(() => page.evaluate(async path => (await rs.sync.listInterruptedWrites()).find(node => node.path === path)?.push.operation.state, path)).toBe('conflict');
+  await expect.poll(() => page.evaluate(async path => (await rs.sync.listInterruptedWrites()).find(node => node.path === path)?.push.operation.state, path)).toBe('interrupted');
   const id = await page.evaluate(async path => (await rs.sync.listInterruptedWrites()).find(node => node.path === path).push.operation.id, path);
-  expect(await page.evaluate(async ({ path, id }) => rs.sync.resolveInterruptedWrite(path, id, 'local').then(() => 'unexpected-success', error => error.code), { path, id })).toBe('interrupted-write');
+  expect(await page.evaluate(({ path, id }) => rs.sync.retryInterruptedWrite(path, id).then(() => 'unexpected-success', error => error.message), { path, id }))
+    .toContain('may still be on its way');
   expect(mutations).toHaveLength(0);
   const otherContext = await browser.newContext();
   try {

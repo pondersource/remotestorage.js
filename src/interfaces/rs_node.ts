@@ -23,6 +23,8 @@ export type RSNode = {
       owned: boolean;
       state?: 'pending' | 'interrupted' | 'conflict';
       observed?: RSItem;
+      /** The request ended with an error, so it cannot reach the storage any more. */
+      failed?: boolean;
     };
   };
 };

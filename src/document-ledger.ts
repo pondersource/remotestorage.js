@@ -69,6 +69,15 @@ export function documentHeads(records: DocumentRevision[], path: string): Docume
   return candidates.filter(record => !parents.has(record.id)).sort((a, b) => a.id.localeCompare(b.id));
 }
 
+/**
+ * Whether concurrent heads all hold the same contents, for example because an
+ * upload and its retry both arrived. There is nothing to choose between then.
+ */
+export function equalHeads(heads: DocumentRevision[]): boolean {
+  const contents = ({ deleted, file }: DocumentRevision) => JSON.stringify([deleted, file?.contentType, file?.data]);
+  return heads.every(head => contents(head) === contents(heads[0]));
+}
+
 export function documentRevision(path: string, parents: DocumentRevision[], file?: OneDriveRecord): DocumentRevision {
   validateDocumentPath(path);
   if (path.endsWith('/')) { throw new Error('A revision must name a document.'); }

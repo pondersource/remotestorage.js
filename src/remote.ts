@@ -229,6 +229,8 @@ export interface Remote {
   getStorageIdentity?: () => string;
   /** Whether create-if-absent guarantees one logical path winner. @internal */
   supportsAtomicCreate?: boolean;
+  /** Whether the storage returns the media type of a document. Defaults to true. @internal */
+  supportsContentTypes?: boolean;
   /** Whether a folder validator covers every descendant. Defaults to true. @internal */
   folderETagsAreRecursive?: boolean;
 

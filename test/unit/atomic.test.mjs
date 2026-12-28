@@ -177,11 +177,33 @@ describe('Atomic app-key storage backend', () => {
     await assert.rejects(rs.remote.put('/other/example', 'value', 'text/plain'), /no access/);
     await assert.rejects(rs.remote.put('/public/notes/example', 'value', 'text/plain'), /Public sharing/);
     await rs.remote.put('/notes/example', 'left', 'text/plain');
-    const data = { ...JSON.parse(revisions[0][core + 'description']), id: 'right' };
+    const left = JSON.parse(revisions[0][core + 'description']);
+    const data = { ...left, id: 'right', file: { ...left.file, contentType: 'text/html' } };
     revisions.push({ ...revisions[0], [core + 'shortname']: data.id, [core + 'description']: JSON.stringify(data) });
     assert.equal((await rs.remote.get('/notes/example')).statusCode, 409);
     assert.equal((await rs.remote.put('/notes/example', 'right', 'text/plain')).statusCode, 409);
     failWrite();
     await assert.rejects(rs.remote.put('/notes/other', 'failed', 'text/plain'), /did not confirm/);
+  });
+
+  it('treats an upload that arrived twice as one version', async () => {
+    const { rs, revisions } = fixture();
+    const selected = await rs.atomic.requestAppKey('https://atomic.place', { drive: id, signal: new AbortController().signal });
+    await selected.waitForGrant();
+    const { revision } = await rs.remote.put('/notes/example', 'text', 'text/plain');
+    const twin = { ...JSON.parse(revisions[0][core + 'description']), id: 'twin' };
+    revisions.push({ ...revisions[0], [core + 'shortname']: twin.id, [core + 'description']: JSON.stringify(twin) });
+
+    const read = await rs.remote.get('/notes/example');
+    assert.equal(read.statusCode, 200);
+    assert.equal(read.body, 'text');
+    assert.equal((await rs.remote.get('/notes/')).body.example.ETag, read.revision);
+    for (const known of [revision, 'twin']) {
+      assert.equal((await rs.remote.get('/notes/example', { ifNoneMatch: known })).statusCode, 304);
+    }
+    assert.equal((await rs.remote.put('/notes/example', 'stale', 'text/plain', { ifMatch: 'other' })).statusCode, 412);
+    const next = await rs.remote.put('/notes/example', 'next', 'text/plain', { ifMatch: revision });
+    assert.equal(next.statusCode, 200);
+    assert.equal((await rs.remote.get('/notes/example')).revision, next.revision);
   });
 });

@@ -6,8 +6,6 @@ const providers = ['https://api.dropboxapi.com/', 'https://content.dropboxapi.co
 const writes = ['/2/files/upload', '/2/files/delete', '/2/files/delete_v2'];
 const provider = url => providers.find(address => url.startsWith(address));
 
-const typeCompared = 'After an upload with an unknown outcome or a conflict, rs.js compares the content type of the file on the storage. ' +
-  'Dropbox always answers application/octet-stream, so rs.js reports a conflict although the contents are the same.';
 const noType = 'Dropbox does not store a content type, and rs.js guesses one from the contents.';
 
 module.exports = {
@@ -50,12 +48,7 @@ module.exports = {
 
   known: {
     ...sharedBugsExcept('name with a JavaScript object property'),
-    'offline edits survive a reload': typeCompared,
-    'reload in the middle of an upload': typeCompared,
-    'the answer to an upload is lost: new file': typeCompared,
-    'the answer to an upload is lost: edit': typeCompared,
-    'both make the same edit: no lasting difference': typeCompared,
-    'create, edit and delete while offline': typeCompared + ' Also, rs.js only asks Dropbox for changes once per page load, so the other browser sees nothing.',
+    'create, edit and delete while offline': 'rs.js only asks Dropbox for changes once per page load, so the other browser sees nothing.',
     'ten folders deep, and gone after deleting the only file': 'Dropbox keeps empty folders, and rs.js neither removes nor hides them.',
     'one keeps editing and the other sees every change without a reload':
       'src/dropbox.ts hooks into rs.syncCycle, which is now called setupSyncCycle, so it asks for changes only once per page load.',

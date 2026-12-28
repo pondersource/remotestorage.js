@@ -2,9 +2,6 @@ const { randomUUID } = require('node:crypto');
 const { startFake, FOLDER } = require('../servers/googledrive-fake.cjs');
 const { sharedBugsExcept } = require('../known-bugs.cjs');
 
-const heldBack = 'When the first upload of a file fails, rs.js holds the file back for good, because Google Drive cannot create a file only if it is absent.';
-const cancelled = 'A sync that runs during a first upload notices the folders this client just made and cancels the upload, and then rs.js holds the file back for good.';
-
 const clientId = 'storage-test.apps.googleusercontent.com';
 const google = /^https:\/\/(www\.googleapis|accounts\.google)\.com(?=\/)/;
 
@@ -52,19 +49,8 @@ module.exports = {
 
   known: {
     ...sharedBugsExcept('name with a JavaScript object property'),
-    'the storage answers 429 to an upload': heldBack,
-    'the storage answers 500 to an upload': heldBack,
-    'the storage answers 503 to an upload': heldBack,
-    'forty files written at once': cancelled,
     'two tabs of one browser write at the same moment':
       'Both tabs create the folders on their own. Drive then has two with the same name and rs.js reads only one of them, so uploaded files disappear.',
     'ten folders deep, and gone after deleting the only file': 'Google Drive keeps empty folders, and rs.js lists them.'
-  },
-
-  // These fail in some runs only, depending on what a sync does at that moment.
-  sometimes: {
-    'names that differ only in capitals': cancelled,
-    'offline edits survive a reload': cancelled,
-    'create, edit and delete while offline': heldBack
   }
 };

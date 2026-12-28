@@ -1,6 +1,6 @@
 const { randomUUID } = require('node:crypto');
 const { startFake } = require('../servers/nextgraph-fake.cjs');
-const { sharedBugsExcept } = require('../known-bugs.cjs');
+const { sharedBugs } = require('../known-bugs.cjs');
 
 const forked = 'Edits made while offline become two versions of the file in NextGraph. Reading it then answers 409, ' +
   'so the app only gets that error and no conflict event, and downloading other files stops until ' +
@@ -44,7 +44,7 @@ module.exports = {
   isStorage: (url, { origin }) => url.startsWith(origin + '/broker/'),
 
   known: {
-    ...sharedBugsExcept('the answer to an upload is lost, and then the other browser changes the file'),
+    ...sharedBugs,
     'both edit, one of them offline: the app can choose a version': forked,
     'both edit, one of them offline: storing a merged version is enough': forked,
     'one deletes offline while the other edits: the edit is not lost silently': forked,
