@@ -55,6 +55,7 @@ export default defineConfig({
           { text: 'Usage with TypeScript', link: '/typescript' },
           { text: 'Dropbox and Google Drive', link: '/dropbox-and-google-drive' },
           { text: 'Solid Pods', link: '/solid' },
+          { text: 'Native data (experimental)', link: '/native-data' },
         ]
       },
       {
