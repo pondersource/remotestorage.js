@@ -68,6 +68,21 @@ describe('Nextgraph document ledger (native SDK boundary mocked)', function() {
       expect(handlers[0][0]).to.equal('features-loaded');
     } finally { if (previous === undefined) { delete globalThis.window; } else { globalThis.window = previous; } }
   });
+  it('gives data modules the native session until the user disconnects', async function() {
+    const f = fixture();
+    let refused;
+    await f.backend.getNativeConnection().catch(error => { refused = error; });
+    expect(refused.message).to.match(/not connected/);
+    await f.backend.connect();
+    const native = await f.backend.getNativeConnection();
+    expect(native.backend).to.equal('nextgraph');
+    expect(native.session).to.deep.equal({session_id:'session',private_store_id:'private'});
+    expect(await native.ng.doc_create('session', 'Graph', 'data:graph', 'store', undefined)).to.equal(f.collection);
+    expect((await native.ng.sparql_query('session', 'SELECT')).results.bindings).to.have.length(1);
+    f.backend.configure({ token: null });
+    await native.ng.sparql_update('session', 'INSERT').catch(error => { refused = error; });
+    expect(refused.message).to.match(/was closed/);
+  });
   it('opens the private collection and writes through an awaited native transaction', async function() {
     const f = fixture(); await f.backend.connect();
     const created = await f.backend.put('/notes/a', 'hello', 'text/plain', {ifNoneMatch:'*'});

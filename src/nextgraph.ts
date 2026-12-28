@@ -1,5 +1,6 @@
 import type { Session } from '@ng-org/web';
 import type { DiscreteOrmSubscription } from '@ng-org/orm';
+import type { NativeNextGraph } from './native-connection';
 import { RemoteBase, type Remote, type RemoteResponse, type RemoteSettings } from './remote';
 import type RemoteStorage from './remotestorage';
 import { decodeRecord, encodeRecord, unbase64url, type OneDriveRecord } from './onedrive-format';
@@ -120,6 +121,23 @@ class NextGraph extends RemoteBase implements Remote {
     super(rs); this.online = true; this.storageApi = 'nextgraph-document-ledger-1';
     this.addEvents(['connected', 'not-connected']);
     if (typeof window !== 'undefined') { window.addEventListener('online', this.networkResume); }
+  }
+
+  /** Access to graph documents in the private store, for data modules that store linked data. */
+  async getNativeConnection(): Promise<NativeNextGraph> {
+    if (!this.connected) { throw new Error('Nextgraph is not connected.'); }
+    const { generation, session } = this;
+    const { web } = await nativeSDK();
+    const ng = web.ng as unknown as NativeNextGraph['ng'];
+    const check = (): void => {
+      if (generation !== this.generation) { throw new Error('Nextgraph connection was closed.'); }
+    };
+    check();
+    return { backend: 'nextgraph', session: { session_id: session.session_id, private_store_id: session.private_store_id }, ng: {
+      doc_create: async (...parameters) => { check(); return ng.doc_create(...parameters); },
+      sparql_query: async (...parameters) => { check(); return ng.sparql_query(...parameters); },
+      sparql_update: async (...parameters) => { check(); return ng.sparql_update(...parameters); }
+    } };
   }
 
   configure(settings: RemoteSettings): void {
