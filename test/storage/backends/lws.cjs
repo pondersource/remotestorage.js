@@ -90,8 +90,6 @@ const backend = module.exports = {
     'name with text that looks percent-encoded': refusedName,
     'name with quotes, backslash and angle brackets': refusedName,
     'folder with an awkward name': refusedName,
-    'content type with parameters': 'This server reads JSON-LD as RDF and returns it as Turtle, so the original bytes and type are gone.',
-    'two tabs of one browser write at the same moment': 'The first writes of two tabs or browsers can each create an index file. ' +
-      'After that rs.js refuses to sync this storage.'
+    'content type with parameters': 'This server reads JSON-LD as RDF and returns it as Turtle, so the original bytes and type are gone.'
   }
 };
