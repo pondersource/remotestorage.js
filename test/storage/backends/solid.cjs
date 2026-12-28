@@ -1,12 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const { join } = require('node:path');
 const { serverModule, startProcess } = require('../servers.cjs');
-const { sharedBugsExcept } = require('../known-bugs.cjs');
-
-// These pass here: rs.js builds the listing itself, and a notification lets it see
-// the other version before it uploads, so the upload is never refused.
-const stillBroken = sharedBugsExcept('name with a JavaScript object property', 'both edit the same file: the app hears about both versions',
-  'one deletes while the other edits: the edit is not lost silently');
+const { sharedBugs } = require('../known-bugs.cjs');
 
 const password = 'storage-test-password';
 const settle = 30000;
@@ -109,7 +104,7 @@ module.exports = {
     !request.url().includes('/.notifications/'),
 
   known: {
-    ...stillBroken,
+    ...sharedBugs,
     'name with quotes, backslash and angle brackets': 'rs.js sends an apostrophe as %27. The server ' +
       'expects a plain apostrophe in the address that the login proof is for, and answers 401.',
     'content type with parameters': 'Community Solid Server 7.3.1 drops the quotes around parameter values.',

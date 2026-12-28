@@ -45,6 +45,7 @@ module.exports = {
 
   known: {
     ...sharedBugs,
+    'name with a JavaScript object property': 'Armadietto 0.6.7 answers 412 to a new file named __proto__, as if it already existed.',
     'name with URL characters': 'Armadietto 0.6.7 returns percent-encoded names in folder listings.',
     'folder with an awkward name': 'Armadietto 0.6.7 returns percent-encoded names in folder listings.'
   },

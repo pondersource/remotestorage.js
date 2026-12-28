@@ -1,6 +1,5 @@
 /** Bugs in the shared part of rs.js, so every backend has them. Remove an entry together with its fix. */
 const sharedBugs = {
-  'name with a JavaScript object property': 'The folder listing in the cache loses a file named __proto__.',
   'text with a byte order mark, mixed line endings and emoji': 'Reading text drops a leading byte order mark.'
 };
 

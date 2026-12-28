@@ -93,6 +93,12 @@ describe('Nextgraph document ledger (native SDK boundary mocked)', function() {
     expect((await f.backend.put('/notes/a','collision','text/plain',{ifNoneMatch:'*'})).statusCode).to.equal(412);
     expect((await f.backend.put('/notes/a','stale','text/plain',{ifMatch:'stale'})).statusCode).to.equal(412);
   });
+  it('lists documents that are named like a JavaScript object property', async function() {
+    const f = fixture(); await f.backend.connect();
+    const names = ['__proto__', 'constructor', 'toString'];
+    for (const name of names) { await f.backend.put('/notes/' + name, name, 'text/plain'); }
+    expect(Object.keys((await f.backend.get('/notes/')).body)).to.have.members(names);
+  });
   it('requires a reload before using a different wallet after native initialization', async function() {
     const f = fixture();
     let error;

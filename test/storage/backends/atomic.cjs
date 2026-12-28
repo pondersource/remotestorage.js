@@ -4,7 +4,7 @@ const { createRequire } = require('node:module');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { startProcess } = require('../servers.cjs');
-const { sharedBugsExcept } = require('../known-bugs.cjs');
+const { sharedBugs } = require('../known-bugs.cjs');
 
 // Written by servers/atomic-setup.sh: the binary, @tomic/lib and its browser bundle.
 const directory = resolve(process.env.ATOMIC_STORAGE_DIR || join(__dirname, '../servers/cache/atomic'));
@@ -89,8 +89,7 @@ module.exports = {
   },
 
   known: {
-    // The Atomic adapter keeps __proto__ in its listings.
-    ...sharedBugsExcept('name with a JavaScript object property'),
+    ...sharedBugs,
     'name with quotes, backslash and angle brackets': 'src/document-ledger.ts refuses names with a backslash, and rs.js then retries forever.'
   }
 };
