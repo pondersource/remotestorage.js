@@ -1,4 +1,5 @@
 import type { OneDriveRecord } from './onedrive-format';
+import type { RemoteResponse } from './remote';
 
 /** Immutable revisions stored in separate CRDT map keys. Byte strings themselves
  * are not mergeable: concurrent heads remain explicit until the user resolves them.
@@ -53,6 +54,13 @@ export function readLedger(root: Record<string, unknown>): DocumentRevision[] {
   };
   for (const record of result) { visit(record.id); }
   return result;
+}
+
+/** Folder response in the shape Sync expects: the items map itself, with a revision that covers every item. */
+export function folderListing(items: Record<string, { ETag: string }>, options: { ifNoneMatch?: string } = {}): RemoteResponse {
+  const revision = Object.entries(items).map(([name, { ETag }]) => name + ':' + ETag).sort().join(',') || 'empty';
+  if (options.ifNoneMatch === revision) { return { statusCode: 304, revision }; }
+  return { statusCode: 200, revision, contentType: 'application/ld+json', body: items };
 }
 
 export function documentHeads(records: DocumentRevision[], path: string): DocumentRevision[] {

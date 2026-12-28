@@ -5,6 +5,7 @@ import { Access } from '../../build/access.js';
 import { documentRevision, documentHeads, readLedger } from '../../build/document-ledger.js';
 import { encodeRecord } from '../../build/onedrive-format.js';
 import { jsonReadbackContract } from '../helpers/json-readback-contract.mjs';
+import { syncFolderListing } from '../helpers/sync-folder-listing.mjs';
 
 // Replace only the native SDK boundary. These tests do not establish wallet or
 // broker interoperability; the production bundle uses the pinned real SDKs.
@@ -118,9 +119,12 @@ describe('Nextgraph document ledger (native SDK boundary mocked)', function() {
     const a=await f.backend.put('/notes/folder/a','a','text/plain');
     const b=await f.backend.put('/notes/folder/b','b','text/plain');
     const listing=await f.backend.get('/notes/');
-    expect(listing.body.items['folder/'].ETag).to.equal([a.revision,b.revision].sort().join(','));
+    expect(listing.body['folder/'].ETag).to.equal([a.revision,b.revision].sort().join(','));
+    expect(await syncFolderListing('/notes/',listing)).to.deep.equal(['folder/']);
+    expect((await f.backend.get('/notes/',{ifNoneMatch:listing.revision})).statusCode).to.equal(304);
     await f.backend.put('/notes/folder/a','new','text/plain');
-    expect((await f.backend.get('/notes/')).body.items['folder/'].ETag).not.to.equal(listing.body.items['folder/'].ETag);
+    expect((await f.backend.get('/notes/',{ifNoneMatch:listing.revision})).statusCode).to.equal(200);
+    expect((await f.backend.get('/notes/')).body['folder/'].ETag).not.to.equal(listing.body['folder/'].ETag);
   });
   it('validates a whole import before writing, preserves exact bytes, and refuses overwrites', async function() {
     const f=fixture();await f.backend.connect();

@@ -3,7 +3,7 @@ import type { DiscreteOrmSubscription } from '@ng-org/orm';
 import { RemoteBase, type Remote, type RemoteResponse, type RemoteSettings } from './remote';
 import type RemoteStorage from './remotestorage';
 import { decodeRecord, encodeRecord, unbase64url, type OneDriveRecord } from './onedrive-format';
-import { readLedger, documentHeads, documentRevision, validateDocumentPath, type DocumentRevision } from './document-ledger';
+import { readLedger, documentHeads, documentRevision, folderListing, validateDocumentPath, type DocumentRevision } from './document-ledger';
 import { NextGraphJournal, mergeJournalRecords } from './nextgraph-journal';
 import { DEFAULT_WALLET_URL, normalizeWalletURL, requestedWalletURL, rememberWalletURL, rememberedWalletURL, forgetWalletHandoff } from './nextgraph-wallet';
 
@@ -365,8 +365,7 @@ class NextGraph extends RemoteBase implements Remote {
         (revisions[name] ||= []).push(...heads.map(record => record.id));
       }
       for (const [name, ids] of Object.entries(revisions)) { items[name] = { ETag: ids.sort().join(',') }; }
-      return { statusCode: path !== '/' && !Object.keys(items).length ? 404 : 200,
-        contentType: 'application/ld+json', body: { '@context': 'http://remotestorage.io/spec/folder-description', items } };
+      return path !== '/' && !Object.keys(items).length ? { statusCode: 404 } : folderListing(items, options);
     }
     const heads = documentHeads(records, path);
     if (heads.length > 1) { this.deliveryState = 'needs-attention'; return { statusCode: 409, body: { conflictRevisions: heads.map(record => record.id) } }; }
