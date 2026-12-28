@@ -5,6 +5,7 @@ const parked = 'After a write conflict rs.js holds the file back until the app c
 const sharedBugs = {
   'both edit the same file: the app hears about both versions': parked,
   'both edit, one of them offline: storing a merged version is enough': parked,
+  'the answer to an upload is lost, and then the other browser changes the file': parked,
   'one deletes while the other edits: the edit is not lost silently': parked,
   'one deletes offline while the other edits: the edit is not lost silently': parked,
   'name with a JavaScript object property': 'The folder listing in the cache loses a file named __proto__.',
@@ -12,4 +13,7 @@ const sharedBugs = {
   'text with a byte order mark, mixed line endings and emoji': 'Reading text drops a leading byte order mark.'
 };
 
-module.exports = { sharedBugs };
+/** The shared bugs, without the scenarios that pass on this backend for a reason of its own. */
+const sharedBugsExcept = (...titles) => Object.fromEntries(Object.entries(sharedBugs).filter(([title]) => !titles.includes(title)));
+
+module.exports = { sharedBugs, sharedBugsExcept };

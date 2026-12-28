@@ -37,6 +37,8 @@ class Device {
     await this.backend.prepare?.({ ...this, page });
     await page.goto(this.app.origin + (this.backend.appPath || '/'));
     await this.ready(page);
+    // A login that lives in the memory of one tab has to be repeated in the next one.
+    if (this.page && this.backend.keepsLogin === false) { await this.backend.connect({ ...this, page }); }
     return page;
   }
 
@@ -61,9 +63,9 @@ class Device {
   events(kind) { return this.page.evaluate(name => window.driver.events[name], kind); }
 
   /** Sync until nothing is waiting to be uploaded or merged. */
-  async settle() {
+  async settle(timeout = SETTLE) {
     await expect.poll(async () => { await this.sync(); return this.call('unsettled'); },
-      { message: 'all changes should reach the storage', timeout: SETTLE }).toEqual([]);
+      { message: 'all changes should reach the storage', timeout }).toEqual([]);
   }
 
   async sync() { await this.page.evaluate(() => window.driver.sync().catch(() => undefined)); }

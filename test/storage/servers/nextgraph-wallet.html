@@ -1,0 +1,113 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Fake NextGraph wallet</title>
+<style>body, iframe { border: 0; margin: 0; width: 100%; height: 100vh; }</style>
+<iframe></iframe>
+<script>
+// Stands in for the wallet page of nextgraph.net and the engine inside it.
+// The app runs in the iframe, and the real @ng-org SDK in the app sends its calls here.
+// See nextgraph-fake.cjs for what this does and does not imitate.
+const user = new URLSearchParams(location.search).get('user');
+const appUrl = new URLSearchParams(location.hash.slice('#/'.length)).get('o');
+const broker = '/broker/' + user;
+const frame = document.querySelector('iframe');
+
+const tabId = crypto.randomUUID();
+let commits = 0;
+let position = 0;
+let loaded = false;
+let collection;
+const values = {};
+const outbox = [];
+const subscribers = new Set();
+
+function apply({ marker, patches = [] }) {
+  if (marker) { collection = marker; }
+  for (const { op, path, value } of patches) {
+    if (op !== 'add' && op !== 'replace') { throw new Error('This fake only stores values, it got: ' + op); }
+    values[path.slice(1)] = value;
+  }
+}
+
+async function fetchEvents() {
+  const response = await fetch(broker + '?tab=' + tabId + '&after=' + position);
+  if (!response.ok) { throw new Error('Broker answered ' + response.status); }
+  const { events, next } = await response.json();
+  position = next;
+  for (const event of events) {
+    if (event.tab === tabId) { continue; }
+    apply(event);
+    if (!event.patches) { continue; }
+    for (const port of subscribers) { port.postMessage({ stream: true, ret: { V0: { DiscreteOrmUpdate: event.patches } } }); }
+  }
+  loaded = true;
+}
+
+let receiving;
+/** Get what other devices sent to the broker. */
+function receive() {
+  receiving ||= fetchEvents().finally(() => { receiving = undefined; });
+  return receiving;
+}
+
+let sending = Promise.resolve();
+/** One at a time and in order. An event stays in the outbox until the broker confirms it. */
+function send() {
+  const result = sending.then(async () => {
+    while (outbox.length) {
+      const response = await fetch(broker, { method: 'POST', body: JSON.stringify(outbox[0]) });
+      if (!response.ok) { throw new Error('Broker answered ' + response.status); }
+      outbox.shift();
+    }
+  });
+  sending = result.catch(() => undefined);
+  return result;
+}
+
+/** Like the engine: apply here, wait for the broker when there is one, and never report a failed delivery. */
+async function commit(change) {
+  apply(change);
+  outbox.push({ tab: tabId, number: commits++, ...change });
+  await send().catch(() => undefined);
+  return null;
+}
+
+/** Keep trying, so that everything arrives once the connection is back. */
+async function repeat(action) {
+  for (;;) {
+    await action().catch(() => undefined);
+    await new Promise(done => setTimeout(done, 50));
+  }
+}
+
+const engine = {
+  init: () => ({ session_id: 'session-' + tabId, private_store_id: 'store-' + user, user }),
+  client_info: () => ({}),
+  user_connect: () => receive().then(() => ({ [user]: {} }), () => ({ [user]: { error: 'NotConnected' } })),
+  sparql_query: () => {
+    if (!loaded) { throw new Error('RepoNotFound'); }
+    return { results: { bindings: collection ? [{ id: { type: 'uri', value: collection } }] : [] } };
+  },
+  doc_create: () => 'did:ng:o:' + crypto.randomUUID(),
+  sparql_update: (session, query) => commit({ marker: query.match(/GRAPH <([^>]+)>/)[1] }),
+  discrete_orm_update: (subscription, patches) => commit({ patches })
+};
+
+window.addEventListener('message', async ({ data, origin, source, ports: [port] }) => {
+  if (source !== frame.contentWindow || origin !== new URL(appUrl).origin) { return; }
+  await started;
+  if (data.method === 'orm_start_discrete') {
+    subscribers.add(port);
+    port.onmessage = () => subscribers.delete(port);
+    port.postMessage({ stream: true, ret: { V0: { DiscreteOrmInitial: [values, tabId] } } });
+    return;
+  }
+  try { port.postMessage({ ok: true, ret: await engine[data.method](...data.args || []) }); }
+  catch (error) { port.postMessage({ ok: false, ret: data.method + ': ' + error.message }); }
+});
+
+const started = receive().catch(() => undefined);
+repeat(receive);
+repeat(send);
+frame.src = appUrl;
+</script>

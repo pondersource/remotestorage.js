@@ -46,7 +46,9 @@ module.exports = {
   known: {
     ...sharedBugs,
     'name with URL characters': 'Armadietto 0.6.7 returns percent-encoded names in folder listings.',
-    'name with quotes, backslash and angle brackets': 'Armadietto 0.6.7 returns percent-encoded names in folder listings.',
     'folder with an awkward name': 'Armadietto 0.6.7 returns percent-encoded names in folder listings.'
+  },
+  skip: {
+    'name with quotes, backslash and angle brackets': 'Armadietto 0.6.7 does not accept this name.'
   }
 };

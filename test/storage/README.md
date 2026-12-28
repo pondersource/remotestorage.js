@@ -17,7 +17,20 @@ the report says what to install.
 
 ## What each backend runs against
 
-<!-- backends -->
+| Project | Server | Install |
+| --- | --- | --- |
+| `remotestorage` | Real: Armadietto 0.6.7 | `npm run test:storage:servers` |
+| `solid` | Real: Community Solid Server 7.3.1, with its own login | `npm run test:storage:servers` |
+| `lws` | Real: ebremer/lws-server with our two patches, without a login | JDK 25 and the build in `test/fixtures/lws-server/README.md`. Set `LWS_SERVER_DIR` to the checkout, and `LWS_JAVA_HOME` if `java` is older. |
+| `nextcloud` | Real: Nextcloud 34 with the remoteStorage app 0.3.2, on SQLite | `test/storage/servers/nextcloud-setup.sh <directory>` (needs PHP 8.2 or later), then set `NEXTCLOUD_DIR` to that directory |
+| `atomic` | Real: AtomicServer 0.42.6. The test approves the app's key itself, not through the Atomic app. | `test/storage/servers/atomic-setup.sh` |
+| `nextgraph` | Fake wallet and broker, behind the real NextGraph SDK | nothing |
+| `dropbox` | Fake of the API v2 | nothing |
+| `googledrive` | Fake of the Drive API calls that rs.js uses | nothing |
+| `onedrive` | Fake of Microsoft Graph and the sign-in page, behind the real MSAL popup | nothing |
+
+A fake answers the way the provider documents it. It cannot show where the real
+service differs, so a pass there says less than a pass on a real server.
 
 ## Adding a backend
 
@@ -38,6 +51,7 @@ Add `backends/<name>.cjs`. The file name is the Playwright project name.
 | `appPath`, `appPort` | Optional. Query string of the app, or a fixed port for a registered redirect address. |
 | `goOffline(device)`, `goOnline(device)` | Optional, when the backend does not use HTTP requests from the page. |
 | `known` | Scenarios that rs.js fails today, with the reason. They still run, and Playwright reports it when one starts to pass. |
+| `sometimes` | Scenarios that fail only in some runs because of a timing bug, with the reason. Both outcomes are accepted. |
 | `skip` | Scenarios that make no sense for this backend, with the reason. |
 
 `known-bugs.cjs` holds the bugs that every backend shares.

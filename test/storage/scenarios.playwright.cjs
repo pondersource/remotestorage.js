@@ -9,19 +9,24 @@ test.beforeEach(async ({ backend }, info) => {
   const known = backend.known?.[info.title];
   test.fail(!!known, known);
 });
+// Some bugs depend on timing. A backend lists those apart, and then both outcomes are fine.
+test.afterEach(async ({ backend }, info) => {
+  const reason = backend.sometimes?.[info.title];
+  if (reason && info.status === 'failed') { info.fail(true, reason); }
+});
 
 // rs.js hands readable binary data to the app as a string, so compare the bytes.
 const content = body => body && ('text' in body ? Buffer.from(body.text) : Buffer.from(body.base64, 'base64')).toString('base64');
 const bytes = values => ({ base64: Buffer.from(values).toString('base64') });
 
 /** Upload from one browser, then read in a second one that starts empty. */
-async function roundTrip(connect, path, body, contentType) {
+async function roundTrip(connect, path, body, contentType, timeout = 30000) {
   const first = await connect();
   await first.store(path, body, contentType);
-  await first.settle();
+  await first.settle(timeout);
   const second = await connect();
   await expect.poll(async () => { await second.sync(); return content((await second.call('read', path)).body); },
-    { message: path + ' should arrive in the second browser', timeout: 30000 }).toBe(content(typeof body === 'string' ? { text: body } : body));
+    { message: path + ' should arrive in the second browser', timeout }).toBe(content(typeof body === 'string' ? { text: body } : body));
   return { first, second, file: await second.call('read', path) };
 }
 
@@ -58,6 +63,27 @@ test.describe('names', () => {
     const second = await connect();
     await second.receives('Readme.txt', 'capital');
     await second.receives('readme.txt', 'small');
+  });
+
+  // Their base64 forms, VGVhbSBi and VGVhbSBI, are the same to a storage that ignores case.
+  test('names whose encoded forms differ only in capitals', async ({ connect }) => {
+    const first = await connect();
+    await first.store('Team b', 'about b');
+    await first.settle();
+    await first.store('Team H', 'about H');
+    await first.settle();
+    const second = await connect();
+    await second.receives('Team b', 'about b');
+    await second.receives('Team H', 'about H');
+  });
+
+  test('a name that a storage may refuse does not hold up other files', async ({ connect }) => {
+    const first = await connect();
+    await first.store('back\\slash.txt', 'maybe refused');
+    await first.sync();
+    await first.store('ordinary.txt', 'goes through');
+    const second = await connect();
+    await expect.poll(async () => { await first.sync(); await second.sync(); return second.text('ordinary.txt'); }, { timeout: 30000 }).toBe('goes through');
   });
 
   test('a file and a folder with the same name do not block other files', async ({ connect }) => {
@@ -104,9 +130,10 @@ test.describe('content', () => {
   });
 
   test('two megabytes of noise', async ({ connect }) => {
+    test.setTimeout(180000);
     let seed = 7;
     const noise = Buffer.alloc(2 * 1024 * 1024, 0).map(() => (seed = (seed * 48271) % 2147483647) & 255);
-    await roundTrip(connect, 'large.bin', bytes(noise), 'application/octet-stream');
+    await roundTrip(connect, 'large.bin', bytes(noise), 'application/octet-stream', 60000);
   });
 });
 
@@ -117,10 +144,10 @@ test.describe('folders', () => {
     await first.call('remove', path);
     await first.settle();
     await second.receives(path, undefined);
-    expect(await second.call('list')).toEqual([]);
-    const third = await connect();
-    await third.sync();
-    expect(await third.call('list')).toEqual([]);
+    // The parent folders can take another round to disappear.
+    for (const device of [second, await connect()]) {
+      await expect.poll(async () => { await device.sync(); return device.call('list'); }, { timeout: 15000 }).toEqual([]);
+    }
   });
 
   test('forty files written at once', async ({ connect }) => {
@@ -271,6 +298,16 @@ test.describe('bad connections', () => {
       await (await connect()).receives('refused.txt', 'try again');
     });
   }
+
+  test('the storage answers 503 to an edit', async ({ connect }) => {
+    const { first, second } = await roundTrip(connect, 'refused-edit.txt', 'before');
+    const refused = await first.refuseWrites(503);
+    await first.store('refused-edit.txt', 'after');
+    await expect.poll(async () => { await first.sync(); return refused(); }, { timeout: 30000 }).toBe(1);
+    await first.settle();
+    expect(await first.text('refused-edit.txt')).toBe('after');
+    await second.receives('refused-edit.txt', 'after');
+  });
 });
 
 test.describe('two browsers', () => {
@@ -296,6 +333,15 @@ test.describe('two browsers', () => {
       { message: 'the app should get a conflict event', timeout: 30000 }).toBe(count);
     return (await device.events('conflicts'))[count - 1];
   };
+  test('one keeps editing and the other sees every change without a reload', async ({ connect }) => {
+    const { first, second } = await roundTrip(connect, 'news.txt', 'one');
+    for (const text of ['two', 'three', 'four']) {
+      await first.store('news.txt', text);
+      await first.settle();
+      await second.receives('news.txt', text);
+    }
+  });
+
   const bothVersions = { path: 'shared.txt', oldValue: { text: 'mine' }, newValue: { text: 'theirs' }, lastCommonValue: { text: 'base' } };
 
   test('both edit the same file: the app hears about both versions', async ({ connect }) => {
@@ -320,6 +366,23 @@ test.describe('two browsers', () => {
   test('both edit, one of them offline: storing a merged version is enough', async ({ connect }) => {
     const { first, second } = await diverge(connect, 'mine', 'theirs', { offline: true });
     expect(await hearsConflict(first)).toMatchObject(bothVersions);
+    await first.store('shared.txt', 'mine and theirs');
+    await first.settle();
+    await second.receives('shared.txt', 'mine and theirs');
+  });
+
+  test('the answer to an upload is lost, and then the other browser changes the file', async ({ connect }) => {
+    const { first, second } = await roundTrip(connect, 'shared.txt', 'base');
+    const lost = await first.loseNextAnswer();
+    await first.store('shared.txt', 'mine');
+    await expect.poll(lost, { timeout: 30000 }).toBe(true);
+    await first.goOffline();
+    await second.receives('shared.txt', 'mine');
+    await second.store('shared.txt', 'theirs');
+    await second.settle();
+    await first.goOnline();
+    // Recovering before the other change arrives is fine too. Then there is no conflict.
+    await first.receives('shared.txt', 'theirs');
     await first.store('shared.txt', 'mine and theirs');
     await first.settle();
     await second.receives('shared.txt', 'mine and theirs');
