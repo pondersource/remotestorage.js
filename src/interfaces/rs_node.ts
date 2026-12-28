@@ -5,6 +5,8 @@ export type RSItem = {
   revision?: string;
   timestamp?: number;
   itemsMap?: { [key: string]: any; };
+  /** This browser uploaded this version. */
+  uploaded?: boolean;
   previousBody?: string | object | ArrayBuffer | ArrayBufferView | false;
   previousContentType?: string;
 }
@@ -23,6 +25,8 @@ export type RSNode = {
       owned: boolean;
       state?: 'pending' | 'interrupted' | 'conflict';
       observed?: RSItem;
+      /** The request ended with an error, so it cannot reach the storage any more. */
+      failed?: boolean;
     };
   };
 };

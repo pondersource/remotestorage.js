@@ -172,19 +172,51 @@ describe('Atomic app-key storage backend', () => {
     assert.equal(rs.remote.connected, false);
   });
 
-  it('reports conflicts and a failed online acknowledgement without claiming a successful write', async () => {
+  it('chooses one of two concurrent versions and reports a failed online acknowledgement without claiming a successful write', async () => {
     const { rs, revisions, failWrite } = fixture();
     const selected = await rs.atomic.requestAppKey('https://atomic.place', { drive: id, signal: new AbortController().signal });
     await selected.waitForGrant();
     await assert.rejects(rs.remote.put('/other/example', 'value', 'text/plain'), /no access/);
     await assert.rejects(rs.remote.put('/public/notes/example', 'value', 'text/plain'), /Public sharing/);
     await rs.remote.put('/notes/example', 'left', 'text/plain');
-    const data = { ...JSON.parse(revisions[0][core + 'description']), id: 'right' };
+    const left = JSON.parse(revisions[0][core + 'description']);
+    const data = { ...left, id: 'right', file: { ...left.file, contentType: 'text/html' } };
     revisions.push({ ...revisions[0], [core + 'shortname']: data.id, [core + 'description']: JSON.stringify(data) });
-    assert.equal((await rs.remote.get('/notes/example')).statusCode, 409);
-    assert.equal((await rs.remote.put('/notes/example', 'right', 'text/plain')).statusCode, 409);
+    const { revision } = await rs.remote.get('/notes/example');
+    const [other] = [left.id, data.id].filter(item => item !== revision);
+    assert.equal((await rs.remote.get('/notes/example', { ifNoneMatch: revision })).statusCode, 304);
+    assert.equal((await rs.remote.put('/notes/example', 'stale', 'text/plain', { ifMatch: other })).statusCode, 412);
+    // The browser that made the other version learns that it lost.
+    assert.deepEqual((await rs.remote.lostSince('/notes/example', other)), {});
+    const merged = await rs.remote.put('/notes/example', 'merged', 'text/plain', { ifMatch: revision });
+    assert.equal(merged.statusCode, 200);
+    assert.deepEqual(JSON.parse(revisions.at(-1)[core + 'description']).parents.sort(), [left.id, data.id].sort());
+    // Also when it only hears of it after the next edit.
+    assert.deepEqual((await rs.remote.lostSince('/notes/example', other)), {});
+    assert.equal((await rs.remote.lostSince('/notes/example', revision)), undefined);
     failWrite();
     await assert.rejects(rs.remote.put('/notes/other', 'failed', 'text/plain'), /did not confirm/);
+  });
+
+  it('treats an upload that arrived twice as one version', async () => {
+    const { rs, revisions } = fixture();
+    const selected = await rs.atomic.requestAppKey('https://atomic.place', { drive: id, signal: new AbortController().signal });
+    await selected.waitForGrant();
+    const { revision } = await rs.remote.put('/notes/example', 'text', 'text/plain');
+    const twin = { ...JSON.parse(revisions[0][core + 'description']), id: 'twin' };
+    revisions.push({ ...revisions[0], [core + 'shortname']: twin.id, [core + 'description']: JSON.stringify(twin) });
+
+    const read = await rs.remote.get('/notes/example');
+    assert.equal(read.statusCode, 200);
+    assert.equal(read.body, 'text');
+    assert.equal((await rs.remote.get('/notes/')).body.example.ETag, read.revision);
+    for (const known of [revision, 'twin']) {
+      assert.equal((await rs.remote.get('/notes/example', { ifNoneMatch: known })).statusCode, 304);
+    }
+    assert.equal((await rs.remote.put('/notes/example', 'stale', 'text/plain', { ifMatch: 'other' })).statusCode, 412);
+    const next = await rs.remote.put('/notes/example', 'next', 'text/plain', { ifMatch: revision });
+    assert.equal(next.statusCode, 200);
+    assert.equal((await rs.remote.get('/notes/example')).revision, next.revision);
   });
 
   it('gives data modules signed access to Atomic resources until the user disconnects', async () => {

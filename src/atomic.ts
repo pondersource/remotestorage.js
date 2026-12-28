@@ -1,8 +1,9 @@
 import { atomicClient, atomicDrive, atomicOrigin, AtomicGrantPending, type AtomicConnection, type AtomicSDK } from './atomic-client';
-import { documentHeads, documentRevision, folderListing, validateDocumentPath, type DocumentRevision } from './document-ledger';
+import { currentHeads, documentHeads, documentRevision, folderListing, lostRevision, validateDocumentPath, type DocumentRevision } from './document-ledger';
 import { decodeRecord, encodeRecord, type OneDriveRecord } from './onedrive-format';
 import type { NativeAtomic } from './native-connection';
 import { RemoteBase, type Remote, type RemoteResponse, type RemoteSettings } from './remote';
+import type { RSItem } from './interfaces/rs_node';
 import type RemoteStorage from './remotestorage';
 
 const databaseName = 'remotestorage-atomic-v1';
@@ -185,13 +186,13 @@ class Atomic extends RemoteBase implements Remote {
     const entries = new Map<string, string[]>();
     for (const file of new Set(records.map(record => record.path))) {
       if (!file.startsWith(path) || !this.rs.access.checkPathPermission(file, 'r')) { continue; }
-      const heads = documentHeads(records, file);
-      if (heads.length === 1 && heads[0].deleted) { continue; }
+      const [head] = currentHeads(documentHeads(records, file));
+      if (head.deleted) { continue; }
       const tail = file.slice(path.length);
       const slash = tail.indexOf('/');
       const name = slash === -1 ? tail : tail.slice(0, slash + 1);
       const revisions = entries.get(name) || [];
-      revisions.push(...heads.map(record => record.id));
+      revisions.push(head.id);
       entries.set(name, revisions);
     }
     const items = Object.fromEntries([...entries].map(([name, revisions]) => [name, { ETag: revisions.sort().join(',') }]));
@@ -201,19 +202,25 @@ class Atomic extends RemoteBase implements Remote {
   async get(path: string, options: { ifMatch?: string; ifNoneMatch?: string } = {}): Promise<RemoteResponse> {
     const records = await this.check(path, 'r').readRevisions();
     if (path.endsWith('/')) { return this.list(records, path, options); }
-    const heads = documentHeads(records, path);
-    if (heads.length > 1) { return this.conflict(heads); }
+    const heads = currentHeads(documentHeads(records, path));
     const head = heads[0];
     if (!head || head.deleted) { return { statusCode: options.ifMatch ? 412 : 404 }; }
-    if (options.ifMatch && options.ifMatch !== '*' && this.stripQuotes(options.ifMatch) !== head.id) { return { statusCode: 412 }; }
-    if (options.ifNoneMatch && (options.ifNoneMatch === '*' || this.stripQuotes(options.ifNoneMatch) === head.id)) {
+    if (options.ifMatch && !this.matches(options.ifMatch, heads)) { return { statusCode: 412 }; }
+    if (options.ifNoneMatch && this.matches(options.ifNoneMatch, heads)) {
       return { statusCode: 304, revision: head.id };
     }
     return { statusCode: 200, revision: head.id, ...decodeRecord(head.file) };
   }
 
-  private conflict(heads: DocumentRevision[]): RemoteResponse {
-    return { statusCode: 409, body: { conflictRevisions: heads.map(record => record.id) } };
+  /** @internal */
+  async lostSince(path: string, revision: string): Promise<RSItem | undefined> {
+    const lost = lostRevision(await this.check(path, 'r').readRevisions(), path, revision);
+    return lost && (lost.base?.file ? decodeRecord(lost.base.file) : {});
+  }
+
+  /** Whether a condition names one of these heads, which hold the same contents. */
+  private matches(condition: string, heads: DocumentRevision[]): boolean {
+    return condition === '*' || heads.some(head => head.id === this.stripQuotes(condition));
   }
 
   private write(path: string, file: OneDriveRecord | undefined, options: { ifMatch?: string; ifNoneMatch?: string }): Promise<RemoteResponse> {
@@ -221,17 +228,15 @@ class Atomic extends RemoteBase implements Remote {
     if (path.startsWith('/public/')) { return Promise.reject(new Error('Public sharing is unavailable in this Atomic storage adapter.')); }
     const client = this.check(path, 'rw');
     const request = this.queue.then(async () => {
-      const heads = documentHeads(await client.readRevisions(), path);
-      if (heads.length > 1) { return this.conflict(heads); }
+      const all = documentHeads(await client.readRevisions(), path), heads = currentHeads(all);
       const head = heads[0];
       const exists = head && !head.deleted;
-      if (options.ifNoneMatch && exists &&
-          (options.ifNoneMatch === '*' || this.stripQuotes(options.ifNoneMatch) === head.id) ||
-          options.ifMatch && (!exists || options.ifMatch !== '*' && this.stripQuotes(options.ifMatch) !== head.id)) {
+      if (options.ifNoneMatch && exists && this.matches(options.ifNoneMatch, heads) ||
+          options.ifMatch && (!exists || !this.matches(options.ifMatch, heads))) {
         return { statusCode: 412 };
       }
       if (!file && !exists) { return { statusCode: 404 }; }
-      const revision = documentRevision(path, heads, file);
+      const revision = documentRevision(path, all, file);
       await client.append(revision);
       return { statusCode: file ? exists ? 200 : 201 : 204, revision: revision.id };
     });

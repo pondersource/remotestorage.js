@@ -144,6 +144,7 @@ function isBinaryData (data): boolean {
  */
 class Dropbox extends RemoteBase implements Remote {
   readonly supportsAtomicCreate = true;
+  readonly supportsContentTypes = false;
   getStorageIdentity(): string { return JSON.stringify([this.userAddress || '', this.clientId || '', PATH_PREFIX]); }
   clientId: string;
   TOKEN_URL: string;   // OAuth2 PKCE

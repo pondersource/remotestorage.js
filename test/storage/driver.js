@@ -4,7 +4,7 @@
 // backend. Bodies cross the Playwright boundary as { text } or { base64 }.
 (() => {
   const options = window.storageTestOptions || {};
-  const rs = window.rs = new RemoteStorage(options.config || {});
+  const rs = window.rs = new RemoteStorage({ changeEvents: { local: true, window: true, remote: true, conflict: true }, ...options.config });
   if (options.apiKeys) { rs.setApiKeys(options.apiKeys); }
   rs.access.claim('stress', 'rw');
   rs.caching.enable('/stress/');
@@ -48,7 +48,11 @@
     const entry = { origin: event.origin, path: event.relativePath, newValue: encode(event.newValue),
       oldValue: encode(event.oldValue), lastCommonValue: encode(event.lastCommonValue) };
     events.changes.push(entry);
-    if (event.origin === 'conflict') { events.conflicts.push(entry); }
+    if (event.origin === 'conflict') {
+      events.conflicts.push(entry);
+      // What an app gets when it reads the file as soon as it hears of the conflict.
+      client.getFile(event.relativePath, false).then(file => { entry.read = encode(file.data); });
+    }
     log(event.origin + ' change: ' + event.relativePath);
   });
 

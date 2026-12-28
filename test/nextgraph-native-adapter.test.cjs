@@ -51,7 +51,7 @@ test('actual adapter acknowledges committed journal recovery across native stora
       await adapter.delete('/notes/gone');
       return { status: response.statusCode, count: heads.length, resolved: (await adapter.get('/notes/a')).body };
     });
-    assert.equal(conflict.status, 409); assert.equal(conflict.count, 2); assert.equal(conflict.resolved, text);
+    assert.equal(conflict.status, 200); assert.equal(conflict.count, 2); assert.equal(conflict.resolved, text);
     t.diagnostic('Actual ORM and journal preserve concurrent history, resolution and tombstone');
 
     await page.evaluate(() => native.failOutboxWrites(true));

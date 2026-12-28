@@ -108,18 +108,35 @@ describe('Nextgraph document ledger (native SDK boundary mocked)', function() {
     await f.backend.put('/notes/record.json', acknowledged, 'application/json');
     await jsonReadbackContract(await f.backend.get('/notes/record.json'), acknowledged, '{"title":"pending"}');
   });
-  it('retains concurrent edits and edit/delete conflicts until explicit resolution', async function() {
+  it('prefers an edit over a concurrent deletion, and keeps both until the next write', async function() {
     const f=fixture(); await f.backend.connect();
     const base=documentRevision('/notes/a',[],await envelope('base')); add(f,base);
     const left=documentRevision('/notes/a',[base],await envelope('left'));
     const right=documentRevision('/notes/a',[base]); add(f,left);add(f,right);
-    expect((await f.backend.get('/notes/a')).statusCode).to.equal(409);
-    expect((await f.backend.put('/notes/a','overwrite','text/plain')).statusCode).to.equal(409);
-    expect(f.backend.deliveryState).to.equal('needs-attention');
+    expect(await f.backend.get('/notes/a')).to.deep.include({ statusCode: 200, body: 'left', revision: left.id });
+    expect((await f.backend.get('/notes/')).body).to.deep.equal({ a: { ETag: left.id } });
+    expect((await f.backend.put('/notes/a','overwrite','text/plain',{ifNoneMatch:'*'})).statusCode).to.equal(412);
+    expect((await f.backend.put('/notes/a','overwrite','text/plain',{ifMatch:right.id})).statusCode).to.equal(412);
     expect(f.backend.getConflicts('/notes/a')).to.have.length(2);
     await f.backend.resolveConflict('/notes/a',left.id);
     expect((await f.backend.get('/notes/a')).body).to.equal('left');
     expect(readLedger(f.documents)).to.have.length(4);
+  });
+  it('chooses the last of two concurrent edits and tells the browser that made the other one', async function() {
+    const f=fixture(); await f.backend.connect();
+    const base=documentRevision('/notes/a',[],await envelope('base')); add(f,base);
+    const lost={...documentRevision('/notes/a',[base],await envelope('mine')),created:base.created+1};
+    const later={...documentRevision('/notes/a',[lost],await envelope('mine again')),created:base.created+2};
+    const winner={...documentRevision('/notes/a',[base],await envelope('theirs')),created:base.created+3};
+    for (const record of [lost,later,winner]) { add(f,record); }
+    expect((await f.backend.get('/notes/a')).body).to.equal('theirs');
+    expect((await f.backend.lostSince('/notes/a', later.id)).body).to.equal('base');
+    expect((await f.backend.lostSince('/notes/a', base.id))).to.equal(undefined);
+    const merged=await f.backend.put('/notes/a','merged','text/plain',{ifMatch:winner.id});
+    expect(merged.statusCode).to.equal(200);
+    expect(f.backend.getConflicts('/notes/a')).to.have.length(1);
+    expect((await f.backend.lostSince('/notes/a', later.id)).body).to.equal('base');
+    expect((await f.backend.lostSince('/notes/a', winner.id))).to.equal(undefined);
   });
   it('retains tombstones and rejects stale writes after deletion', async function() {
     const f=fixture();await f.backend.connect();

@@ -3,6 +3,8 @@ import { expect } from 'chai';
 import InMemoryStorage from '../../build/inmemorystorage.js';
 import { Sync } from '../../build/sync.js';
 import WireClient from '../../build/wireclient.js';
+import config from '../../build/config.js';
+import { deepClone } from '../../build/util.js';
 
 const path = '/notes/a', type = 'text/plain';
 function fixture() {
@@ -61,15 +63,95 @@ describe('interrupted write candidate lifecycle', function() {
     expect((await rs.local.get(path)).body).to.equal('private candidate');
   });
 
-  for (const capability of [false, undefined]) it('parks an ambiguous404 create without an atomic logical-name guarantee: ' + capability, async function() {
-    const { rs, operation, calls } = fixture(); rs.remote.supportsAtomicCreate = capability;
-    await rs.local.setNodes({ [path]: { path, common: {}, local: { body: 'candidate', contentType: type },
-      push: { body: 'candidate', contentType: type, operation: operation('create', {}) } } });
-    await assert.rejects(rs.sync.recoverPush(path, 'create', { statusCode: 404 }), /needs review/);
-    const node = (await rs.local.getNodes([path]))[path];
-    expect(node.push.operation.state).to.equal('conflict');
-    expect(node.push.operation.observed.body).to.equal(false);
-    expect(node.local.body).to.equal('candidate'); expect(calls).to.deep.equal([]);
+  const pending = (operation, fields = {}) => ({ path, common: deepClone(operation.base), local: { body: 'mine', contentType: type },
+    push: { body: 'mine', contentType: type, timestamp: Date.now(), operation }, ...fields });
+  const recover = async (rs, node, response) => {
+    const changes = []; rs.local.emitChange = change => changes.push(change);
+    await rs.local.setNodes({ [path]: node });
+    await rs.sync.recoverPush(path, node.push.operation.id, response);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    return { node: (await rs.local.getNodes([path]))[path], conflicts: changes.filter(change => change.origin === 'conflict') };
+  };
+
+  it('treats another version as an ordinary conflict, so storing a merged version resolves it', async function() {
+    const { rs, operation, events } = fixture();
+    const { node, conflicts } = await recover(rs, pending(operation()), { statusCode: 200, body: 'theirs', contentType: type, revision: 'r2' });
+    expect(conflicts).to.have.length(1);
+    expect(conflicts[0]).to.include({ path, oldValue: 'mine', newValue: 'theirs', lastCommonValue: 'base' });
+    expect(node.common).to.include({ body: 'theirs', revision: 'r2' });
+    expect(node.push).to.equal(undefined); expect(node.local).to.equal(undefined); expect(events).to.deep.equal([]);
+    await rs.local.put(path, 'merged', type);
+    const task = await rs.sync.taskUnderLease(path, true);
+    expect(task.action).to.equal('put'); expect(task.push.baseRevision).to.equal('r2');
+  });
+
+  it('gives the newest local edit in the conflict event', async function() {
+    const { rs, operation } = fixture();
+    const { conflicts } = await recover(rs, pending(operation(), { local: { body: 'newer', contentType: type } }),
+      { statusCode: 200, body: 'theirs', contentType: type, revision: 'r2' });
+    expect(conflicts[0].oldValue).to.equal('newer');
+  });
+
+  it('restores a document that another client edited while this one deleted it', async function() {
+    const { rs, operation } = fixture();
+    const { node, conflicts } = await recover(rs, { path, common: {}, local: { body: false }, push: { body: false, operation: operation() } },
+      { statusCode: 200, body: 'theirs', contentType: type, revision: 'r2' });
+    expect(conflicts[0]).to.include({ newValue: 'theirs' }); expect(node.common.body).to.equal('theirs');
+  });
+
+  it('releases a conflict that an earlier version held back', async function() {
+    const { rs, operation } = fixture();
+    const held = { ...operation(), state: 'conflict', observed: { body: 'theirs', contentType: type, revision: 'r2' } };
+    await rs.local.setNodes({ [path]: pending(held) });
+    const task = await rs.sync.taskUnderLease(path, true);
+    expect(task).to.include({ action: 'get', recovering: true });
+  });
+
+  it('trusts an unchanged revision, whatever media type the storage reports', async function() {
+    const { rs, operation } = fixture();
+    const { node, conflicts } = await recover(rs, pending(operation()), { statusCode: 200, body: 'base', contentType: 'text/plain;charset=UTF-8', revision: 'base-revision' });
+    expect(conflicts).to.deep.equal([]); expect(node.local.body).to.equal('mine'); expect(node.push).to.equal(undefined);
+  });
+
+  for (const [description, contentType, supportsContentTypes] of [
+    ['adds the default charset', 'text/plain;charset=UTF-8', undefined], ['keeps no media types', 'application/octet-stream', false]
+  ]) it('recognizes its own version on a storage that ' + description, async function() {
+    const { rs, operation } = fixture(); rs.remote.supportsContentTypes = supportsContentTypes;
+    const { node, conflicts } = await recover(rs, pending(operation()), { statusCode: 200, body: 'mine', contentType, revision: 'r2' });
+    expect(conflicts).to.deep.equal([]);
+    expect(node.common).to.include({ body: 'mine', contentType: type, revision: 'r2' }); expect(node.push).to.equal(undefined);
+  });
+
+  it('still reports another media type or charset with the same bytes', async function() {
+    for (const contentType of ['text/html', 'text/plain;charset=utf-16']) {
+      const { rs, operation } = fixture();
+      expect((await recover(rs, pending(operation()), { statusCode: 200, body: 'mine', contentType, revision: 'r2' })).conflicts).to.have.length(1);
+    }
+  });
+
+  for (const capability of [false, undefined]) describe('a missing new document, with supportsAtomicCreate ' + capability, function() {
+    const create = (operation, fields) => pending({ ...operation('create', {}), ...fields });
+    it('is uploaded again after a request that failed', async function() {
+      const { rs, operation } = fixture(); rs.remote.supportsAtomicCreate = capability;
+      await rs.local.setNodes({ [path]: create(operation) });
+      await assert.rejects(rs.sync.handleResponse(path, 'put', { statusCode: 503 }, { operation: { id: 'create' } }), /503/);
+      await rs.sync.recoverPush(path, 'create', { statusCode: 404 });
+      const node = (await rs.local.getNodes([path]))[path];
+      expect(node.local.body).to.equal('mine'); expect(node.push).to.equal(undefined);
+    });
+
+    it('waits while the request may still arrive, and then is uploaded again', async function() {
+      const { rs, operation } = fixture(); rs.remote.supportsAtomicCreate = capability;
+      await rs.local.setNodes({ [path]: create(operation) });
+      await assert.rejects(rs.sync.handleResponse(path, 'put', { statusCode: 'timeout' }, { operation: { id: 'create' } }));
+      await assert.rejects(rs.sync.recoverPush(path, 'create', { statusCode: 404 }), /may still be on its way/);
+      const nodes = await rs.local.getNodes([path]);
+      expect(nodes[path].push.operation.state).to.equal('interrupted');
+      nodes[path].push.timestamp -= config.requestTimeout;
+      await rs.local.setNodes(nodes);
+      await rs.sync.recoverPush(path, 'create', { statusCode: 404 });
+      expect((await rs.local.getNodes([path]))[path].push).to.equal(undefined);
+    });
   });
 
   it('retains legacy unowned writes for export without guessing that a live owner died', async function() {

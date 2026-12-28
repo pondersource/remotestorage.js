@@ -89,8 +89,8 @@ from rs.js listings; existing hierarchical native files remain readable.
 Server visibility is not a client acknowledgement. New owned operations retain
 their exact pending candidate and base across reload. Fresh readback can confirm
 the exact candidate without replaying its create; an unchanged base permits a
-conditional retry. A foreign or otherwise different representation stays a
-durable conflict with every candidate retained for the explicit recovery API.
+conditional retry. A foreign or otherwise different representation is an
+ordinary conflict: the app gets both versions in a `conflict` event.
 Legacy/unowned records remain readable/exportable rather than being guessed
 dead or adopted over pending bytes. The adapter never silently overwrites an
 unknown file or loops through create attempts without reviewed readback.
@@ -161,8 +161,8 @@ against that server (create, offline edit, reconnect, a fresh browser's pull,
 reload, delete). The offline journey waits for the initial cached write to be
 acknowledged before disconnecting. A separate browser case deliberately loses
 the first index-commit response while an independent writer changes the record,
-verifies the retained conflict candidates and an explicit reviewed keep-local
-decision, and checks that create attempts remain bounded. A separate reload case
+verifies that the app gets both versions and that storing the local one again
+settles the conflict, and checks that create attempts remain bounded. A separate reload case
 confirms an exact already-applied candidate without another mutation.
 Failure diagnostics include cache state, errors and bounded sync/request traces.
 The runner stops the server and removes its temporary data afterwards.
@@ -244,7 +244,7 @@ existing revision guards still have to match before adopting a validator.
 
 The browser regression covers JSON creation, a subsequent edit, and retrieval
 in a fresh browser after suppressing write-response ETags. The separate lost
-acknowledgement case still retains genuinely different conflict candidates.
+acknowledgement case still reports genuinely different versions as a conflict.
 The OneDrive/Nextgraph shared record decoder follows the same text contract;
 their adapter-boundary tests exercise actual Sync cache revalidation, without
 claiming live Microsoft or wallet/broker acceptance.

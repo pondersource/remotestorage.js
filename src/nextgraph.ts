@@ -2,9 +2,10 @@ import type { Session } from '@ng-org/web';
 import type { DiscreteOrmSubscription } from '@ng-org/orm';
 import type { NativeNextGraph } from './native-connection';
 import { RemoteBase, type Remote, type RemoteResponse, type RemoteSettings } from './remote';
+import type { RSItem } from './interfaces/rs_node';
 import type RemoteStorage from './remotestorage';
 import { decodeRecord, encodeRecord, unbase64url, type OneDriveRecord } from './onedrive-format';
-import { readLedger, documentHeads, documentRevision, folderListing, validateDocumentPath, type DocumentRevision } from './document-ledger';
+import { readLedger, currentHeads, documentHeads, documentRevision, folderListing, lostRevision, validateDocumentPath, type DocumentRevision } from './document-ledger';
 import { NextGraphJournal, mergeJournalRecords } from './nextgraph-journal';
 import { DEFAULT_WALLET_URL, normalizeWalletURL, requestedWalletURL, rememberWalletURL, rememberedWalletURL, forgetWalletHandoff } from './nextgraph-wallet';
 
@@ -376,23 +377,32 @@ class NextGraph extends RemoteBase implements Remote {
       const revisions: Record<string, string[]> = {};
       for (const file of new Set(records.map(record => record.path))) {
         if (!file.startsWith(path) || !this.rs.access.checkPathPermission(file, 'r')) { continue; }
-        const heads = documentHeads(records, file);
-        if (heads.length === 1 && heads[0].deleted) { continue; }
+        const [head] = currentHeads(documentHeads(records, file));
+        if (head.deleted) { continue; }
         const rest = file.slice(path.length), slash = rest.indexOf('/');
         const name = slash < 0 ? rest : rest.slice(0, slash + 1);
-        (revisions[name] ||= []).push(...heads.map(record => record.id));
+        (revisions[name] ||= []).push(head.id);
       }
       for (const [name, ids] of Object.entries(revisions)) { items[name] = { ETag: ids.sort().join(',') }; }
       return path !== '/' && !Object.keys(items).length ? { statusCode: 404 } : folderListing(items, options);
     }
-    const heads = documentHeads(records, path);
-    if (heads.length > 1) { this.deliveryState = 'needs-attention'; return { statusCode: 409, body: { conflictRevisions: heads.map(record => record.id) } }; }
-    const current = heads[0];
+    const heads = currentHeads(documentHeads(records, path)), current = heads[0];
     if (!current || current.deleted) { return { statusCode: 404 }; }
-    if (options.ifMatch && options.ifMatch !== '*' && this.stripQuotes(options.ifMatch) !== current.id) { return { statusCode: 412 }; }
-    if (options.ifNoneMatch && (options.ifNoneMatch === '*' || this.stripQuotes(options.ifNoneMatch) === current.id)) { return { statusCode: 304, revision: current.id }; }
+    if (options.ifMatch && !this.matches(options.ifMatch, heads)) { return { statusCode: 412 }; }
+    if (options.ifNoneMatch && this.matches(options.ifNoneMatch, heads)) { return { statusCode: 304, revision: current.id }; }
     try { return { statusCode: 200, revision: current.id, ...decodeRecord(current.file) }; }
     catch (error) { this.deliveryState = 'needs-attention'; throw error; }
+  }
+
+  /** @internal */
+  async lostSince(path: string, revision: string): Promise<RSItem | undefined> {
+    const lost = lostRevision(this.records(path), path, revision);
+    return lost && (lost.base?.file ? decodeRecord(lost.base.file) : {});
+  }
+
+  /** Whether a condition names one of these heads, which hold the same contents. */
+  private matches(condition: string, heads: DocumentRevision[]): boolean {
+    return condition === '*' || heads.some(head => head.id === this.stripQuotes(condition));
   }
 
   private exclusive<T>(work: () => Promise<T>): Promise<T> {
@@ -416,7 +426,7 @@ class NextGraph extends RemoteBase implements Remote {
       for (const record of pending) { documents['rs_revision_' + record.id] = JSON.stringify(record); }
       await subscription.commitTransaction();
       if (generation !== this.generation) { return; }
-      this.deliveryState = this.listConflicts().length ? 'needs-attention' : 'local';
+      this.deliveryState = 'local';
     } catch (error) {
       if (generation !== this.generation) { return; }
       // The journal already committed. Keep local readback/recovery available;
@@ -438,11 +448,10 @@ class NextGraph extends RemoteBase implements Remote {
       this.tryResume();
       this.records(path, 'rw');
       const result = await this.journal.transact<RemoteResponse>(this.nativeRecords(), records => {
-        const heads = documentHeads(records, path);
-        if (heads.length > 1) { this.deliveryState = 'needs-attention'; return { value: { statusCode: 409 } }; }
-        const current = heads[0], exists = current && !current.deleted;
-        if (options.ifNoneMatch === '*' && exists || options.ifMatch && (!exists || options.ifMatch !== '*' && this.stripQuotes(options.ifMatch) !== current.id)) { return { value: { statusCode: 412 } }; }
-        const record = documentRevision(path, heads, file);
+        const all = documentHeads(records, path), heads = currentHeads(all);
+        const exists = heads.length > 0 && !heads[0].deleted;
+        if (options.ifNoneMatch === '*' && exists || options.ifMatch && (!exists || !this.matches(options.ifMatch, heads))) { return { value: { statusCode: 412 } }; }
+        const record = documentRevision(path, all, file);
         return { value: { statusCode: exists ? 200 : 201, revision: record.id }, append: [record] };
       });
       if (generation !== this.generation) { throw new Error('Nextgraph request was cancelled.'); }
@@ -458,12 +467,10 @@ class NextGraph extends RemoteBase implements Remote {
     return this.exclusive(async () => {
       this.records(path, 'rw');
       const result = await this.journal.transact<RemoteResponse>(this.nativeRecords(), records => {
-        const heads = documentHeads(records, path);
-        if (heads.length > 1) { this.deliveryState = 'needs-attention'; return { value: { statusCode: 409 } }; }
-        const current = heads[0];
-        if (!current || current.deleted) { return { value: { statusCode: 404 } }; }
-        if (options.ifMatch && options.ifMatch !== '*' && this.stripQuotes(options.ifMatch) !== current.id) { return { value: { statusCode: 412 } }; }
-        const record = documentRevision(path, heads);
+        const all = documentHeads(records, path), heads = currentHeads(all);
+        if (!heads.length || heads[0].deleted) { return { value: { statusCode: 404 } }; }
+        if (options.ifMatch && !this.matches(options.ifMatch, heads)) { return { value: { statusCode: 412 } }; }
+        const record = documentRevision(path, all);
         return { value: { statusCode: 204, revision: record.id }, append: [record] };
       });
       if (generation !== this.generation) { throw new Error('Nextgraph request was cancelled.'); }
@@ -474,7 +481,7 @@ class NextGraph extends RemoteBase implements Remote {
     });
   }
 
-  /** Both candidates remain durable until an explicit application decision. */
+  /** The concurrent versions, until the next write. `get` returns the one that all devices choose. */
   getConflicts(path: string): DocumentRevision[] {
     return documentHeads(mergeJournalRecords(this.records(path), this.nativeRecords()), path);
   }

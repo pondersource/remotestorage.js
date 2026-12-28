@@ -3,6 +3,7 @@ import EventHandling from "./eventhandling";
 import log from "./log";
 import { requestRefreshedToken } from "./oauth/token-refresh";
 import { isFolder } from "./util";
+import type { RSItem } from "./interfaces/rs_node";
 
 /**
  * The ancestor for WireClient, GoogleDrive & Dropbox
@@ -229,6 +230,14 @@ export interface Remote {
   getStorageIdentity?: () => string;
   /** Whether create-if-absent guarantees one logical path winner. @internal */
   supportsAtomicCreate?: boolean;
+  /**
+   * For storages where two devices can both write successfully, after which one
+   * version wins. When the given version lost, this returns the last version
+   * before both, without a body if there was none. @internal
+   */
+  lostSince?: (path: string, revision: string) => Promise<RSItem | undefined>;
+  /** Whether the storage returns the media type of a document. Defaults to true. @internal */
+  supportsContentTypes?: boolean;
   /** Whether a folder validator covers every descendant. Defaults to true. @internal */
   folderETagsAreRecursive?: boolean;
 

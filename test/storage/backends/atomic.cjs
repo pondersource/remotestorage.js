@@ -11,12 +11,6 @@ const directory = resolve(process.env.ATOMIC_STORAGE_DIR || join(__dirname, '../
 const binary = process.env.ATOMIC_SERVER_BIN || join(directory, 'atomic-server');
 const sdkDirectory = join(directory, 'sdk');
 
-const parkedCreate = 'A new file whose first upload failed is never uploaded: src/atomic.ts says that Atomic cannot create ' +
-  'atomically, so rs.js holds the file back, and choosing the local version is refused too.';
-
-const twoHeads = 'The first upload and its retry both arrive, as two competing revisions. ' +
-  'From then on every read and write of the file gets a 409, and nothing can merge them.';
-
 module.exports = {
   server: 'AtomicServer 0.42.6, the real server',
   unavailable: () => existsSync(binary) && existsSync(join(sdkDirectory, 'index.mjs')) ? undefined
@@ -96,14 +90,7 @@ module.exports = {
 
   known: {
     // The Atomic adapter keeps __proto__ in its listings.
-    ...sharedBugsExcept('name with a JavaScript object property',
-      'the answer to an upload is lost, and then the other browser changes the file'),
-    'name with quotes, backslash and angle brackets': 'src/document-ledger.ts refuses names with a backslash, and rs.js then retries forever.',
-    'create, edit and delete while offline': parkedCreate,
-    'the storage answers 429 to an upload': parkedCreate,
-    'the storage answers 500 to an upload': parkedCreate,
-    'the storage answers 503 to an upload': parkedCreate,
-    'reload in the middle of an upload': twoHeads,
-    'the storage answers 503 to an edit': twoHeads
+    ...sharedBugsExcept('name with a JavaScript object property'),
+    'name with quotes, backslash and angle brackets': 'src/document-ledger.ts refuses names with a backslash, and rs.js then retries forever.'
   }
 };

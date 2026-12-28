@@ -16,19 +16,9 @@ const password = 'storage-test-password';
 // them all in one process group and let the shell stop the whole group.
 const runGroup = 'trap "trap : TERM; kill -TERM 0; wait; exit" TERM; "$@" & wait';
 
-const changedType = 'Nextcloud answers text/plain;charset=UTF-8 for a file stored as text/plain, so after an unanswered ' +
-  'upload rs.js does not recognise its own version or the unchanged old one, and reports a conflict.';
-
 const known = {
   ...sharedBugsExcept('name with a JavaScript object property'),
-  'name with quotes, backslash and angle brackets': 'Nextcloud refuses a backslash in a file name.',
-  'create, edit and delete while offline': changedType,
-  'offline edits survive a reload': changedType,
-  'reload in the middle of an upload': changedType,
-  'the answer to an upload is lost: new file': changedType,
-  'the answer to an upload is lost: edit': changedType,
-  'the storage answers 503 to an edit': changedType,
-  'both make the same edit: no lasting difference': changedType
+  'name with quotes, backslash and angle brackets': 'Nextcloud refuses a backslash in a file name.'
 };
 
 module.exports = {

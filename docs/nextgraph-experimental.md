@@ -87,6 +87,9 @@ The API also offers `exportSnapshot()`, `importSnapshot(snapshot)`,
 `listConflicts()`, `getConflicts(path)` and
 `resolveConflict(path, chosenRevision, reviewedRevisionIds)`. The last argument
 prevents a UI from resolving a changed set of heads without another review.
+Apps do not need these: when two devices saved different versions, reading gives
+the one that was made last, and the next write settles it. See
+[Conflicts](./interrupted-writes.md#conflicts).
 Client-side scope checks constrain this adapter. The collection is private to
 the user's store, not a separate wallet capability per remoteStorage scope.
 

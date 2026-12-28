@@ -283,6 +283,18 @@ export class Sync {
       equalContentTypes(left.contentType, right.contentType);
   }
 
+  /**
+   * Whether the storage holds what this browser sent. Some storages do not
+   * return the media type as it was sent: they add the default charset to text,
+   * or keep no type at all.
+   */
+  private holdsPushedVersion(push: RSItem, observed: RSItem): boolean {
+    if (this.sameRepresentation(push, observed)) { return true; }
+    if (push.body === undefined || push.body === false || !equal(push.body, observed.body)) { return false; }
+    return this.rs.remote.supportsContentTypes === false ||
+      (/^text\/[^;]+$/i.test(push.contentType || '') && equalContentTypes(push.contentType + ';charset=utf-8', observed.contentType));
+  }
+
   /** Recheck an interrupted operation without blindly replaying its mutation.
    * Exact candidate readback confirms it; an unchanged base permits only a
    * conditional retry. Other versions remain retained for explicit resolution.
@@ -388,20 +400,25 @@ export class Sync {
     if (!operation || operation.id !== operationId || operation.destination !== this.destination()) { return; }
     const observed: RSItem = { body: response.statusCode === 404 ? false : response.body,
       contentType: response.contentType, revision: response.revision, timestamp: this.now() };
-    if (this.sameRepresentation(push, observed)) {
-      node.common = observed.body === false ? {} : observed;
+    if (this.holdsPushedVersion(push, observed)) {
+      node.common = observed.body === false ? {} : { ...observed, contentType: push.contentType, ...(this.rs.remote.lostSince ? { uploaded: true } : {}) };
       if (node.local && this.sameRepresentation(node.local, push)) { delete node.local; }
       delete node.push; delete node.remote;
       if (observed.body === false && !node.local) { nodes[path] = undefined; }
       this.reportedWrites.delete(operationId);
     } else {
       const base = operation.base;
-      const sameKnownRevision = !!base.revision && base.revision === observed.revision &&
-        (base.body === undefined || this.sameRepresentation(base, observed));
+      const sameKnownRevision = !!base.revision && base.revision === observed.revision;
       const sameUnversionedBase = !base.revision && this.sameRepresentation(base, observed);
       const stillAbsent = !base.revision && (base.body === undefined || base.body === false) && observed.body === false;
-      if ((sameKnownRevision || sameUnversionedBase || stillAbsent) &&
-          (observed.body !== false || this.rs.remote.supportsAtomicCreate === true) &&
+      const unchanged = sameKnownRevision || sameUnversionedBase || stillAbsent;
+      if (unchanged && observed.body === false && this.rs.remote.supportsAtomicCreate !== true &&
+          !operation.failed && this.now() - (push.timestamp || 0) < config.requestTimeout) {
+        // Here a second create could end up beside the first one. The page that
+        // sent it is gone, so give the request time to arrive before retrying.
+        throw new SyncError('A new document may still be on its way to the storage.');
+      }
+      if (unchanged &&
           (observed.body === false || !!observed.revision) &&
           (this.rs.remote as typeof this.rs.remote & { supportsRevs?: boolean }).supportsRevs !== false && this.rs.access.checkPathPermission(path, 'rw')) {
         // The operation's captured base is still current. A subsequent task
@@ -410,6 +427,16 @@ export class Sync {
         if (!node.local) { node.local = deepClone(push); delete (node.local as RSNode['push']).operation; }
         delete node.push; delete node.remote;
         this.reportedWrites.delete(operationId);
+      } else if (!unchanged) {
+        // Someone else changed the document. This is an ordinary conflict: the
+        // app gets both versions in the event and the remote one is adopted,
+        // so storing a merged version resolves it.
+        node.common = base;
+        node.remote = observed;
+        if (!node.local) { node.local = deepClone(push); delete (node.local as RSNode['push']).operation; }
+        delete node.push;
+        this.reportedWrites.delete(operationId);
+        nodes[path] = this.autoMerge(node);
       } else {
         operation.state = 'conflict'; operation.observed = observed;
         await this._sessionLocal.setNodes(nodes);
@@ -798,7 +825,7 @@ export class Sync {
       const revalidate = this.remoteChanges.delete(path);
       if (node?.push) {
         const operation = node.push.operation;
-        if (!owned || !operation?.owned || operation.version !== 1 || !operation.base || operation.destination !== this.destination() || operation.state === 'conflict') {
+        if (!owned || !operation?.owned || operation.version !== 1 || !operation.base || operation.destination !== this.destination()) {
           throw this.reportInterruptedWrite(node);
         }
         if (!node.local) {
@@ -933,6 +960,34 @@ export class Sync {
   }
 
   /**
+   * Tell the app that the version on the storage replaced the one of this
+   * browser. To the app it is an update that follows its own change.
+   */
+  private emitConflict (path: string, local: RSItem, remote: RSItem, common: RSItem): void {
+    log('[Sync] Emitting conflict event');
+    const change = {
+      origin:          'conflict',
+      path,
+      oldValue:        local.body,
+      newValue:        remote.body === false ? undefined : remote.body,
+      lastCommonValue: common.body === false ? undefined : common.body,
+      oldContentType:  local.contentType,
+      newContentType:  remote.contentType,
+      lastCommonContentType: common.contentType
+    };
+    const sessionLocal = this._sessionLocal;
+    // Wait until the cache holds the new version, so that the app can read it.
+    setTimeout(() => {
+      // The session may have been replaced during the delay. The conflict
+      // belongs to the old session and must not be emitted through the
+      // replacement session's adapter.
+      if (this.isCurrentSession()) {
+        sessionLocal.emitChange(change);
+      }
+    }, 10);
+  }
+
+  /**
    * Merge/process document node items after updates from remote
    */
   autoMergeDocument (node: RSNode): RSNode {
@@ -949,28 +1004,9 @@ export class Sync {
       if (node.remote.body === false && node.local?.body === false) {
         // Deleted on both sides, nothing to do
       } else {
-        log('[Sync] Emitting conflict event');
         // Capture the values now, before `node.local`/`node.remote` are
         // deleted below.
-        const change = {
-          origin:          'conflict',
-          path:            node.path,
-          oldValue:        node.local.body,
-          newValue:        node.remote.body,
-          lastCommonValue: node.common.body,
-          oldContentType:  node.local.contentType,
-          newContentType:  node.remote.contentType,
-          lastCommonContentType: node.common.contentType
-        };
-        const sessionLocal = this._sessionLocal;
-        setTimeout(() => {
-          // The session may have been replaced during the delay. The conflict
-          // belongs to the old session and must not be emitted through the
-          // replacement session's adapter.
-          if (this.isCurrentSession()) {
-            sessionLocal.emitChange(change);
-          }
-        }, 10);
+        this.emitConflict(node.path, node.local, node.remote, node.common);
       }
 
       if (node.remote.body === false) {
@@ -987,8 +1023,11 @@ export class Sync {
 
   /**
    * Merge/process node items after various updates from remote
+   *
+   * `lostSince` is set when the storage had accepted the cached version, and
+   * then chose a concurrent one. It is the last version before both.
    */
-  autoMerge (node: RSNode): RSNode {
+  autoMerge (node: RSNode, lostSince?: RSItem): RSNode {
     // Guard all change events emitted below: if the session has been replaced,
     // the merge result belongs to the old session and must be dropped.
     this.assertCurrentSession();
@@ -1037,7 +1076,9 @@ export class Sync {
           newContentType: node.remote.contentType
         };
 
-        if (change.oldValue !== undefined || change.newValue !== undefined) {
+        if (lostSince && node.common.uploaded && !this.sameRepresentation(node.common, node.remote)) {
+          this.emitConflict(node.path, node.common, node.remote, lostSince);
+        } else if (change.oldValue !== undefined || change.newValue !== undefined) {
           this._sessionLocal.emitChange(change);
         }
 
@@ -1321,7 +1362,11 @@ export class Sync {
       node.remote.contentType = contentType;
     }
 
-    nodes[path] = this.autoMerge(node);
+    // Only this browser's own upload can lose here. Others simply get an update.
+    const uploaded = isDocument(path) && !node.local && !node.push && node.common.uploaded && node.common.revision;
+    const lostSince = uploaded && uploaded !== revision ? await this.rs.remote.lostSince?.(path, uploaded) : undefined;
+    this.assertCurrentSession();
+    nodes[path] = this.autoMerge(node, lostSince);
 
     return { toBeSaved: nodes, missingChildren };
   }
@@ -1397,6 +1442,7 @@ export class Sync {
       if (action === 'put') {
         node.common.body = push.body;
         node.common.contentType = push.contentType;
+        if (this.rs.remote.lostSince) { node.common.uploaded = true; }
 
         if (node.local && equal(node.local.body, push.body) &&
             equalContentTypes(node.local.contentType, push.contentType)) {
@@ -1424,7 +1470,7 @@ export class Sync {
    * not tracked as an operation. Only applies if `sentPush` is still the cached
    * push, so a failure does not clear another tab's in-flight push.
    */
-  async dealWithFailure (path: string, sentPush?: SentPush): Promise<void> {
+  async dealWithFailure (path: string, sentPush?: SentPush, statusCode?: string | number): Promise<void> {
     if (!sentPush) { return; }
     const nodes = await this._sessionLocal.getNodes([path]);
     this.assertCurrentSession();
@@ -1434,6 +1480,9 @@ export class Sync {
       // The request may have reached the server, so its outcome is unknown.
       if (push.operation.id !== sentPush.operation?.id) { return; }
       push.operation.state = 'interrupted';
+      // After a timeout it may still arrive. Any other failure has settled it,
+      // so what the storage has now shows the outcome.
+      if (statusCode !== undefined) { push.operation.failed = statusCode !== 'timeout'; }
       return this._sessionLocal.setNodes(this.flush(nodes));
     }
     if (isSamePush(push, sentPush)) {
@@ -1558,7 +1607,7 @@ export class Sync {
         error = new Error('HTTP response code ' + status.statusCode + ' received.');
       }
 
-      return this.dealWithFailure(path, sentPush).then(() => {
+      return this.dealWithFailure(path, sentPush, recovering ? undefined : r.statusCode).then(() => {
         this.rs._emit('error', error);
         throw error;
       });
@@ -1643,7 +1692,7 @@ export class Sync {
       res = await task.promise;
     } catch (err) {
       log('[Sync] wire client rejects its promise', task.path, task.action, err);
-      res = { statusCode: err instanceof UnauthorizedError ? 401 : 'offline' };
+      res = { statusCode: err instanceof UnauthorizedError ? 401 : err === 'timeout' ? 'timeout' : 'offline' };
     }
 
     // Re-check after awaiting the response: the session may have been replaced
