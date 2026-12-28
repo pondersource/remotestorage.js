@@ -1,6 +1,5 @@
 const { randomUUID } = require('node:crypto');
 const { DropboxFake } = require('../servers/dropbox-fake.cjs');
-const { sharedBugs } = require('../known-bugs.cjs');
 
 const providers = ['https://api.dropboxapi.com/', 'https://content.dropboxapi.com/', 'https://www.dropbox.com/'];
 const writes = ['/2/files/upload', '/2/files/delete', '/2/files/delete_v2'];
@@ -47,11 +46,6 @@ module.exports = {
   rewrite: (url, { origin }) => origin + '/' + url.slice(provider(url).length),
 
   known: {
-    ...sharedBugs,
-    'create, edit and delete while offline': 'rs.js only asks Dropbox for changes once per page load, so the other browser sees nothing.',
-    'ten folders deep, and gone after deleting the only file': 'Dropbox keeps empty folders, and rs.js neither removes nor hides them.',
-    'one keeps editing and the other sees every change without a reload':
-      'src/dropbox.ts hooks into rs.syncCycle, which is now called setupSyncCycle, so it asks for changes only once per page load.',
     'content type with parameters': noType,
     'plain text keeps its type, also when it contains JSON': noType,
     'names that differ only in capitals': 'To Dropbox, Readme.txt and readme.txt are the same file.',

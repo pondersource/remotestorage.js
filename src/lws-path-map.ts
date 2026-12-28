@@ -21,10 +21,11 @@ function links(header: string, relation: string, base: string): string[] {
 
 /** A pod-side CAS index for rs.js names and server-assigned LWS resource IDs.
  * No access tokens or file contents are stored in the index. An ambiguous index
- * or an interrupted non-idempotent POST fails closed rather than being retried.
+ * (two with files) or an interrupted non-idempotent POST fails closed rather than being retried.
  */
 class LWSPathMap {
   cache: Index;
+  private indexes: string[] = [];
   private writes: Promise<unknown> = Promise.resolve();
   private storage: string;
   private root: string;
@@ -57,8 +58,10 @@ class LWSPathMap {
     return items;
   }
 
+  /** Undefined when the index is gone: another client can remove an empty duplicate at any time. */
   private async read(url: string): Promise<Index> {
     const response = await this.send(url, { headers: { Accept: INDEX_MEDIA_TYPE } });
+    if (response.status === 404 || response.status === 410) { return undefined; }
     if (!response.ok) { throw new Error('Cannot read the rs.js LWS index (HTTP ' + response.status + ').'); }
     if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== INDEX_MEDIA_TYPE) {
       throw new Error('The LWS index returned an unexpected media type.');
@@ -114,11 +117,39 @@ class LWSPathMap {
     return [...candidates];
   }
 
-  async load(): Promise<Index> {
-    const candidates = await this.indexCandidates(await this.rootItems());
-    if (candidates.length > 1) { throw new Error('Multiple rs.js LWS indexes were found. Resolve this setup conflict before syncing.'); }
-    this.cache = candidates.length ? await this.read(candidates[0]) : undefined;
-    return this.cache;
+  /**
+   * Two clients that write to an empty storage at the same moment both create an
+   * index, but at most one of them gets files: a client only commits to an index
+   * after a listing without another one. So every client uses the index with files,
+   * or the first by URL when all are empty. Before a write the empty others go.
+   * Nothing tells who created an index, so two with files are never merged.
+   */
+  async load(writing = false): Promise<Index> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const urls = await this.indexCandidates(await this.rootItems());
+      const found = await Promise.all(urls.map(url => this.read(url)));
+      if (found.includes(undefined)) { continue; }
+      const filled = found.filter(index => Object.keys(index.entries).length);
+      if (filled.length > 1) { throw new Error('Multiple rs.js LWS indexes with files were found. Resolve this setup conflict before syncing.'); }
+      const chosen = filled[0] || found.sort((a, b) => a.url < b.url ? -1 : 1)[0];
+      if (writing && !(await this.removeEmpty(found.filter(index => index !== chosen)))) { continue; }
+      this.indexes = urls;
+      this.cache = chosen;
+      return chosen;
+    }
+    throw new Error('The rs.js LWS indexes kept changing. Try syncing again.');
+  }
+
+  /** False when another client used one of them in the meantime. If-Match keeps that one. */
+  private async removeEmpty(duplicates: Index[]): Promise<boolean> {
+    for (const { url, revision } of duplicates) {
+      const response = await this.send(url, { method: 'DELETE', headers: { 'If-Match': revision } });
+      if (response.status === 412) { return false; }
+      if (!response.ok && response.status !== 404 && response.status !== 410) {
+        throw new Error('Cannot remove an empty duplicate of the rs.js LWS index (HTTP ' + response.status + ').');
+      }
+    }
+    return true;
   }
 
   private body(entries: Record<string, string>): string {
@@ -133,27 +164,28 @@ class LWSPathMap {
   }
 
   private async ensure(): Promise<Index> {
-    const existing = await this.load();
+    const existing = await this.load(true);
     if (existing) { return existing; }
     const response = await this.send(this.root, { method: 'POST', headers: { 'Content-Type': INDEX_MEDIA_TYPE, Slug: 'remotestorage-index.json' }, body: this.body({}) });
-    const url = await this.created(response, this.root);
-    // Scan again, so concurrent first-time setup cannot silently fork the namespace.
-    const index = await this.load();
-    if (!index || index.url !== url) { throw new Error('The new rs.js LWS index could not be rediscovered.'); }
+    await this.created(response, this.root);
+    // Scan again: another client may have created an index too, and then only one of them stays.
+    const index = await this.load(true);
+    if (!index) { throw new Error('The new rs.js LWS index could not be rediscovered.'); }
     return index;
   }
 
   private async change(path: string, expected: string, value?: string): Promise<boolean> {
     for (let attempt = 0; attempt < 5; attempt++) {
-      const current = await this.load();
-      if (!current) { throw new Error('The rs.js LWS index disappeared.'); }
+      // An index that became empty can have been removed as a duplicate.
+      const current = value ? await this.ensure() : await this.load(true);
+      if (!current) { return false; }
       if (current.entries[path] !== expected) { return false; }
       if (value && Object.keys(current.entries).some(key => key.startsWith(path + '/') || path.startsWith(key + '/'))) { return false; }
       const entries = { ...current.entries };
       if (value) { entries[path] = value; } else { delete entries[path]; }
       const response = await this.send(current.url, { method: 'PUT',
         headers: { 'Content-Type': INDEX_MEDIA_TYPE, 'If-Match': current.revision }, body: this.body(entries) });
-      if (response.status === 412) { continue; }
+      if ([404, 410, 412].includes(response.status)) { continue; }
       if (!response.ok) { throw new Error('Could not commit the rs.js LWS index (HTTP ' + response.status + ').'); }
       this.cache = undefined;
       return true;
@@ -191,7 +223,7 @@ class LWSPathMap {
   }
 
   lookup(path: string): string { return this.cache?.entries[path]; }
-  isInternal(url: string): boolean { return url === this.cache?.url || Object.values(this.cache?.entries || {}).includes(url); }
+  isInternal(url: string): boolean { return this.indexes.includes(url) || Object.values(this.cache?.entries || {}).includes(url); }
 
   async listing(path: string): Promise<Record<string, any>> {
     const grouped = new Map<string, string[]>(), result = Object.create(null);

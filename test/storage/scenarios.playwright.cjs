@@ -162,6 +162,22 @@ test.describe('folders', () => {
     }
   });
 
+  test('a folder is gone with its last file, and comes back with a new one', async ({ connect }) => {
+    const { first, second } = await roundTrip(connect, 'notes/2026/only.txt', 'one');
+    await first.store('kept.txt', 'kept');
+    await first.call('remove', 'notes/2026/only.txt');
+    await first.settle();
+    for (const device of [first, second, await connect()]) {
+      await expect.poll(async () => { await device.sync(); return device.call('list'); }, { timeout: 30000 }).toEqual(['kept.txt']);
+    }
+    await first.store('notes/2026/again.txt', 'two');
+    await first.settle();
+    await second.receives('notes/2026/again.txt', 'two');
+    // The parent folders can take another round to appear.
+    await expect.poll(async () => { await second.sync(); return second.call('list'); }, { timeout: 15000 }).toEqual(['kept.txt', 'notes/']);
+    expect(await second.call('list', 'notes/')).toEqual(['2026/']);
+  });
+
   test('forty files written at once', async ({ connect }) => {
     const names = Array.from({ length: 40 }, (_, index) => 'file' + String(index).padStart(2, '0') + '.txt');
     const first = await connect();
@@ -464,6 +480,23 @@ test.describe('two browsers', () => {
   test('one edits while the other deletes: the edit is not lost silently', async ({ connect }) => {
     const { first } = await diverge(connect, 'still working on it', undefined);
     expect(await hearsConflict(first)).toMatchObject({ path: 'shared.txt', oldValue: { text: 'still working on it' } });
+  });
+
+  test('both make the first write to an empty storage at the same moment', async ({ connect }) => {
+    const devices = [await connect(), await connect()];
+    await Promise.all(devices.map((device, number) => device.page.evaluate(async name => {
+      for (let i = 0; i < 3; i++) { await window.driver.store(name + '-' + i + '.txt', { text: 'from ' + name }); }
+    }, 'browser' + number)));
+    await Promise.all(devices.map(device => device.settle()));
+
+    const third = await connect();
+    for (const device of [...devices, third]) {
+      await expect.poll(async () => { await device.sync(); return (await device.call('list')).length; },
+        { message: 'every file should be listed', timeout: 30000 }).toBe(6);
+      await device.receives('browser0-2.txt', 'from browser0');
+      await device.receives('browser1-2.txt', 'from browser1');
+      expect(await device.events('conflicts')).toEqual([]);
+    }
   });
 
   test('both create the same new file', async ({ connect }) => {

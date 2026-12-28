@@ -54,4 +54,3 @@ Add `backends/<name>.cjs`. The file name is the Playwright project name.
 | `sometimes` | Scenarios that fail only in some runs because of a timing bug, with the reason. Both outcomes are accepted. |
 | `skip` | Scenarios that make no sense for this backend, with the reason. |
 
-`known-bugs.cjs` holds the bugs that every backend shares.

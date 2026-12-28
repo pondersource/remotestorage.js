@@ -4,7 +4,6 @@ const { mkdtemp, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { startProcess } = require('../servers.cjs');
-const { sharedBugs } = require('../known-bugs.cjs');
 
 // The same checkout, patches and build as test/fixtures/lws-server/README.md describes.
 const checkout = resolve(process.env.LWS_SERVER_DIR || join(__dirname, '../../../.lws-server'));
@@ -84,13 +83,10 @@ const backend = module.exports = {
   isStorage: (url, { origin }) => url.startsWith(origin + '/'),
 
   known: {
-    ...sharedBugs,
     'name with URL characters': refusedName,
     'name with text that looks percent-encoded': refusedName,
     'name with quotes, backslash and angle brackets': refusedName,
     'folder with an awkward name': refusedName,
-    'content type with parameters': 'This server reads JSON-LD as RDF and returns it as Turtle, so the original bytes and type are gone.',
-    'two tabs of one browser write at the same moment': 'The first writes of two tabs or browsers can each create an index file. ' +
-      'After that rs.js refuses to sync this storage.'
+    'content type with parameters': 'This server reads JSON-LD as RDF and returns it as Turtle, so the original bytes and type are gone.'
   }
 };

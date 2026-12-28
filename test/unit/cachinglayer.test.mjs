@@ -30,6 +30,40 @@ describe("CachingLayer", function() {
     this.rs = undefined;
   });
 
+  describe('folders without documents', function() {
+    const folder = (path, itemsMap, extra) => ({ path, common: { itemsMap, timestamp: 1, revision: 'r' }, ...extra });
+
+    beforeEach(async function() {
+      const names = ['empty/', 'nested/', 'deep/', 'local/', 'deleted/', 'unfetched/', 'unknown/', 'changed/', '__proto__'];
+      const nodes = [
+        folder('/foo/', Object.fromEntries(names.map(name => [name, true]))),
+        folder('/foo/empty/', {}),
+        folder('/foo/nested/', { 'a/': true }), folder('/foo/nested/a/', {}),
+        folder('/foo/deep/', { 'a/': true, 'b/': true }), folder('/foo/deep/a/', {}), folder('/foo/deep/b/', { 'doc': true }),
+        folder('/foo/local/', {}, { local: { itemsMap: { 'new': true } } }),
+        folder('/foo/deleted/', { 'old': true }, { local: { itemsMap: { 'old': false } } }),
+        { path: '/foo/unfetched/', common: {}, remote: { revision: 'r', timestamp: 1 } },
+        folder('/foo/changed/', {}, { remote: { revision: 'r2', timestamp: 2 } })
+      ];
+      await this.rs.local.setNodes(Object.fromEntries(nodes.map(node => [node.path, node])));
+    });
+
+    it('are left out where the storage keeps them, unless they may hold something', async function() {
+      this.rs.remote.keepsEmptyFolders = true;
+      const { body } = await this.rs.get('/foo/', false);
+      expect(Object.keys(body)).to.deep.equal(['deep/', 'local/', 'unfetched/', 'unknown/', 'changed/', '__proto__']);
+      // Only the answer leaves them out. They stay cached, so that new documents are noticed.
+      const nodes = await this.rs.local.getNodes(['/foo/', '/foo/empty/']);
+      expect(nodes['/foo/'].common.itemsMap['empty/']).to.equal(true);
+      expect(nodes['/foo/empty/']).to.be.an('object');
+    });
+
+    it('do not change listings of other storages', async function() {
+      const { body } = await this.rs.get('/foo/', false);
+      expect(Object.keys(body)).to.have.length(9);
+    });
+  });
+
   describe("#get", function() {
     beforeEach(async function() {
       this.rs.remote.connected = true;

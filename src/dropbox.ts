@@ -1,7 +1,6 @@
 import EventHandling from './eventhandling';
 import BaseClient from './baseclient';
 import RevisionCache from './revisioncache';
-import SyncError from './sync-error';
 import UnauthorizedError from './unauthorized-error';
 import {
   applyMixins,
@@ -145,6 +144,7 @@ function isBinaryData (data): boolean {
  */
 class Dropbox extends RemoteBase implements Remote {
   readonly supportsAtomicCreate = true;
+  readonly keepsEmptyFolders = true;
   readonly supportsContentTypes = false;
   getStorageIdentity(): string { return JSON.stringify([this.userAddress || '', this.clientId || '', PATH_PREFIX]); }
   clientId: string;
@@ -158,6 +158,8 @@ class Dropbox extends RemoteBase implements Remote {
   _revCache: RevisionCache;
   _fetchDeltaCursor: string;
   _fetchDeltaPromise: Promise<undefined[]>;
+  /** Writes that a running or later `fetchDelta` may overlap with, by lowercase path */
+  _recentWrites: Set<{ path: string; done: boolean }>;
   _itemRefs: { [key: string]: string };
   _configureCall = 0;
 
@@ -177,6 +179,7 @@ class Dropbox extends RemoteBase implements Remote {
     this._revCache = new RevisionCache('rev');
     this._fetchDeltaCursor = null;
     this._fetchDeltaPromise = null;
+    this._recentWrites = new Set();
     this._itemRefs = {};
 
     hasLocalStorage = localStorageAvailable();
@@ -202,7 +205,7 @@ class Dropbox extends RemoteBase implements Remote {
     try {
       this.rs.setBackend('dropbox');
       if (this.token) {
-        hookIt(this.rs);
+        hookRemote(this.rs);
       } else {   // OAuth2 PKCE
         const {codeVerifier, codeChallenge, state} = await generateCodeVerifier();
         Authorize.savePkceTransaction({ codeVerifier, state });
@@ -567,7 +570,7 @@ class Dropbox extends RemoteBase implements Remote {
         };
       }
     }
-    const result = await this._uploadSimple(uploadParams);
+    const result = await this._trackWrite(path, this._uploadSimple(uploadParams));
     this._shareIfNeeded(path);   // There doesn't appear to be a need to await this.
     return result;
   }
@@ -610,7 +613,7 @@ class Dropbox extends RemoteBase implements Remote {
       }
     }
 
-    return this._deleteSimple(path, options.ifMatch);
+    return this._trackWrite(path, this._deleteSimple(path, options.ifMatch));
   }
 
   /**
@@ -830,6 +833,11 @@ class Dropbox extends RemoteBase implements Remote {
     }
   }
 
+  /** Learn about remote changes before every sync cycle. @internal */
+  async prepareSync (): Promise<void> {
+    await this.fetchDelta();
+  }
+
   /**
    * Fetches the revision of all the files from dropbox API and puts them
    * into ``_revCache``. These values can then be used to determine if
@@ -843,6 +851,11 @@ class Dropbox extends RemoteBase implements Remote {
     if (this._fetchDeltaPromise) {
       return this._fetchDeltaPromise;
     }
+
+    for (const write of this._recentWrites) {
+      if (write.done) { this._recentWrites.delete(write); }
+    }
+    let skipped = false;
 
     /** This should resolve (with no value) on success, and reject on error. */
     const fetch = async (cursor: string) => {
@@ -886,6 +899,10 @@ class Dropbox extends RemoteBase implements Remote {
               entries: [],
               has_more: false
             };
+          } else if (cursor && compareApiError(responseBody, ['reset'])) {
+            // Dropbox no longer accepts this cursor, so list everything again
+            this._fetchDeltaCursor = null;
+            return fetch(null);
           } else {
             throw new Error('API returned an error: ' + responseBody.error_summary);
           }
@@ -899,6 +916,13 @@ class Dropbox extends RemoteBase implements Remote {
         responseBody.entries.forEach(entry => {
           const path = entry.path_display.slice(PATH_PREFIX.length);
 
+          // This entry can be older than a write of our own that overlaps with
+          // this fetch, or newer. The next fetch will tell.
+          if ([...this._recentWrites].some(write => write.path === path.toLowerCase())) {
+            skipped = true;
+            return;
+          }
+
           if (entry['.tag'] === 'deleted') {
             // there's no way to know whether the entry was a file or a folder
             this._revCache.delete(path);
@@ -908,7 +932,7 @@ class Dropbox extends RemoteBase implements Remote {
           }
         });
 
-        this._fetchDeltaCursor = responseBody.cursor;
+        if (!skipped) { this._fetchDeltaCursor = responseBody.cursor; }
         if (responseBody.has_more) {
           return fetch(responseBody.cursor);
         } else {
@@ -940,6 +964,22 @@ class Dropbox extends RemoteBase implements Remote {
     });
 
     return this._fetchDeltaPromise;
+  }
+
+  /**
+   * Let `fetchDelta` know about a write, see `_recentWrites`.
+   *
+   * @private
+   */
+  async _trackWrite<T> (path: string, request: Promise<T>): Promise<T> {
+    const write = { path: path.toLowerCase(), done: false };
+    this._recentWrites.add(write);
+    try {
+      return await request;
+    } finally {
+      write.done = true;
+      if (!this._fetchDeltaPromise) { this._recentWrites.delete(write); }
+    }
   }
 
   /**
@@ -1163,7 +1203,7 @@ class Dropbox extends RemoteBase implements Remote {
       rs.dropbox = new Dropbox(rs);
     }
     if (rs.backend === 'dropbox') {
-      hookIt(rs);
+      hookRemote(rs);
     }
   }
 
@@ -1186,7 +1226,7 @@ class Dropbox extends RemoteBase implements Remote {
    * @protected
    */
   static _rs_cleanup (rs: RemoteStorage): void {
-    unHookIt(rs);
+    unHookRemote(rs);
     if (hasLocalStorage){
       localStorage.removeItem(SETTINGS_KEY);
     }
@@ -1195,67 +1235,7 @@ class Dropbox extends RemoteBase implements Remote {
 }
 
 /**
- * Hooking the sync
- *
- * TODO: document
- */
-function hookSync(rs, ...args): void {
-  if (rs._dropboxOrigSync) { return; } // already hooked
-  rs._dropboxOrigSync = rs.sync.sync.bind(rs.sync);
-  rs.sync.sync = function () {
-    return this.dropbox.fetchDelta(rs, ...args).
-      then(rs._dropboxOrigSync, function (err) {
-        rs._emit('error', new SyncError(err));
-        rs._emit('sync-done', { completed: false });
-      });
-  }.bind(rs);
-}
-
-/**
- * Unhooking the sync
- *
- * TODO: document
- */
-function unHookSync(rs): void {
-  if (! rs._dropboxOrigSync) { return; } // not hooked
-  rs.sync.sync = rs._dropboxOrigSync;
-  delete rs._dropboxOrigSync;
-}
-
-/**
- * Hook RemoteStorage.syncCycle as it's the first function called
- * after RemoteStorage.sync is initialized, so we can then hook
- * the sync function
- * @param {object} rs RemoteStorage instance
- * @param {array} args remaining arguments
- */
-function hookSyncCycle(rs, ...args): void  {
-  if (rs._dropboxOrigSyncCycle) { return; } // already hooked
-  rs._dropboxOrigSyncCycle = rs.syncCycle;
-  rs.syncCycle = () => {
-    if (rs.sync) {
-      hookSync(rs);
-      rs._dropboxOrigSyncCycle(rs, ...args);
-      unHookSyncCycle(rs);
-    } else {
-      throw new Error('expected sync to be initialized by now');
-    }
-  };
-}
-
-/**
- * Restore RemoteStorage's syncCycle original implementation
- * @param {object} rs RemoteStorage instance
- */
-function unHookSyncCycle(rs): void  {
-  if (!rs._dropboxOrigSyncCycle) { return; } // not hooked
-  rs.syncCycle = rs._dropboxOrigSyncCycle;
-  delete rs._dropboxOrigSyncCycle;
-}
-
-
-/**
- * TODO: document
+ * Make Dropbox the remote. Sync then calls its `prepareSync` before every cycle.
  */
 function hookRemote(rs): void {
   if (rs._origRemote) { return; }
@@ -1264,36 +1244,13 @@ function hookRemote(rs): void {
 }
 
 /**
- * TODO: document
+ * Restore the remote from before Dropbox was used
  */
 function unHookRemote(rs): void {
   if (rs._origRemote) {
     rs.remote = rs._origRemote;
     delete rs._origRemote;
   }
-}
-
-/**
- * TODO: document
- */
-function hookIt(rs: RemoteStorage): void {
-  hookRemote(rs);
-  if (rs.sync) {
-    hookSync(rs);
-  } else {
-    // when sync is not available yet, we hook the syncCycle function which is called
-    // right after sync is initialized
-    hookSyncCycle(rs);
-  }
-}
-
-/**
- * TODO: document
- */
-function unHookIt(rs: RemoteStorage): void {
-  unHookRemote(rs);
-  unHookSync(rs);
-  unHookSyncCycle(rs);
 }
 
 interface Dropbox extends EventHandling {}

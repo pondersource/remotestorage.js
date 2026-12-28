@@ -4,7 +4,6 @@ const { createRequire } = require('node:module');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { startProcess } = require('../servers.cjs');
-const { sharedBugs } = require('../known-bugs.cjs');
 
 // Written by servers/atomic-setup.sh: the binary, @tomic/lib and its browser bundle.
 const directory = resolve(process.env.ATOMIC_STORAGE_DIR || join(__dirname, '../servers/cache/atomic'));
@@ -89,7 +88,6 @@ module.exports = {
   },
 
   known: {
-    ...sharedBugs,
     'name with quotes, backslash and angle brackets': 'src/document-ledger.ts refuses names with a backslash, and rs.js then retries forever.'
   }
 };

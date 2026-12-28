@@ -78,9 +78,22 @@ index. This is a provisional rs.js convention, not a standardized LWS format.
 Other clients need this convention to interpret virtual rs.js folders.
 
 Index updates require a strong exposed ETag and If-Match support. Concurrent
-different paths are merged; same-path create conflicts return 412. A duplicate
-index from concurrent first-time setup stops sync for explicit resolution; the
-backend never guesses which namespace to keep. An interrupted creation can
+different paths are merged; same-path create conflicts return 412.
+
+Two clients that make the first write to an empty storage at the same moment can
+both create an index. Both are still empty then: a client adds files only to an
+index that a fresh listing shows as the only one. Every client therefore uses the
+index with files or, when all are empty, the first one by URL. The next write
+removes the empty others with If-Match, so an index that another client started
+using in the meantime stays. A client that was about to use the removed index
+gets 404 or 412 and continues with the one that stayed. A client that stops
+halfway leaves an empty index at most, which the next write removes. Reading
+needs no write access and changes nothing.
+
+Sync still stops when two indexes both contain files, or when an empty one may not
+be removed. rs.js never creates that situation, and LWS does not tell who created
+a resource. Merging would let anyone who can add a file to the storage root put
+entries in the user's index. An interrupted creation can
 leave an unreferenced resource, which is retained for recovery instead of being
 deleted when a commit response might have been lost. POST is never blindly
 retried. Unknown opaque resources from other apps are preserved and omitted
@@ -202,7 +215,7 @@ Some container listings project a custom member media type as
 requests for members with missing/generic types, checks their actual media type,
 and then validates the index document's media type, version, storage and entries.
 It does not inspect arbitrary binary/JSON bodies to guess which file is an
-index, and still stops if multiple indexes are present. A failed metadata HEAD
+index, and still stops if multiple indexes with files are present. A failed metadata HEAD
 cannot be treated as an absent index and cause another index to be created.
 
 The `css-public-discovery` CI job builds CSS-LWS at
