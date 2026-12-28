@@ -92,8 +92,6 @@ const backend = module.exports = {
     'folder with an awkward name': refusedName,
     'content type with parameters': 'This server reads JSON-LD as RDF and returns it as Turtle, so the original bytes and type are gone.',
     'two tabs of one browser write at the same moment': 'The first writes of two tabs or browsers can each create an index file. ' +
-      'After that rs.js refuses to sync this storage.',
-    'disconnect clears this browser and connecting again brings the data back':
-      'After a disconnect, rs.js downloads nothing until the page is reloaded or the app calls caching.enable() again.'
+      'After that rs.js refuses to sync this storage.'
   }
 };

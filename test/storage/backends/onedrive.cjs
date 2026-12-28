@@ -35,8 +35,6 @@ module.exports = {
     'name with quotes, backslash and angle brackets': 'rs.js refuses a backslash, although it encodes every name before OneDrive sees it.',
     'names whose encoded forms differ only in capitals': 'rs.js stores names in base64url and OneDrive ignores capitals, so the second file overwrites the first.',
     'name with 180 characters': 'rs.js stores names in base64 and refuses more than 177 bytes, although OneDrive allows 255 characters.',
-    'ten folders deep, and gone after deleting the only file': 'OneDrive keeps empty folders and rs.js neither removes nor hides them.',
-    'disconnect clears this browser and connecting again brings the data back':
-      'After a disconnect rs.js forgets which folders to sync, until the page is loaded again or the app enables caching again.'
+    'ten folders deep, and gone after deleting the only file': 'OneDrive keeps empty folders and rs.js neither removes nor hides them.'
   }
 };

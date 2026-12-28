@@ -163,4 +163,21 @@ describe("Caching", () => {
       expect(Object.keys(rs.caching._rootPaths).length).to.equal(0);
     });
   });
+
+  describe("#resetActivationHandler", () => {
+    it("activates the cached folders again for the next session", async () => {
+      rs.access.claim("foo", "r");
+      rs.access.claim("bar", "r");
+      rs.caching.set("/foo/", "ALL");
+      rs.caching.set("/bar/", "ALL");
+      rs.caching.set("/bar/", "FLUSH");
+      rs.caching.onActivate(() => {});
+
+      rs.caching.resetActivationHandler();
+
+      const activated = [];
+      rs.caching.onActivate(path => activated.push(path));
+      expect(activated).to.deep.equal(["/foo/"]);
+    });
+  });
 });

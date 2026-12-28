@@ -141,13 +141,14 @@ export class Caching {
   }
 
   /**
-   * Reset activation state for sync lifecycle cleanup.
+   * Reset activation state for sync lifecycle cleanup. The caching strategies
+   * outlive the session, so the next one has to fetch the same folders again.
    *
    * @internal
    */
   resetActivationHandler (): void {
     this.activateHandler = undefined;
-    this.pendingActivations = [];
+    this.pendingActivations = Object.keys(this._rootPaths).filter(path => this._rootPaths[path] === 'ALL');
   }
 
   /**
