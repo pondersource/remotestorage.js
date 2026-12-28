@@ -120,7 +120,9 @@ test('lists paginated containers using real member ETags', async () => {
 
 test('refuses traversal and off-origin pagination before sending credentials', async () => {
   const { backend, routes, calls } = fixture(); await backend.connect();
-  for (const path of ['/../secret', '/%2e%2e/secret', '/%2fsecret', '/a?x=1', '/a\\b']) assert.throws(() => backend.getFileURL(path), /path/);
+  assert.throws(() => backend.getFileURL('/../secret'), /path/);
+  // These can be names of files, but never become part of a URL.
+  for (const path of ['/%2e%2e/secret', '/%2fsecret', '/a?x=1', '/a\\b', '/100%']) assert.equal(backend.getFileURL(path), undefined);
   routes.set(root, () => response({ id: root, items: [] }, 200, { Link: '<https://evil.example/next>; rel="next"' }));
   await assert.rejects(backend.get('/'), /another origin|Invalid resource URL/);
   assert.equal(calls.some(c => c.url.startsWith('https://evil.example')), false);

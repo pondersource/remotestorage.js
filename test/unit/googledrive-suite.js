@@ -572,16 +572,14 @@ define(['util', 'require', './build/eventhandling', './build/googledrive',
         addMockRequestCallback(function() {
           mockRequestSuccess({
             status: 200,
-            arrayBuffer: new ArrayBufferMock("\x00")
+            arrayBuffer: new Uint8Array([0]).buffer
           })
         });
         env.connectedClient.get('/foo/bar').
           then(function (r) {
             test.assertAnd(r.statusCode, 200);
-            test.assertAnd(r.body, {
-              iAmA: 'ArrayBufferMock',
-              content: "\x00"
-            });
+            test.assertAnd(r.body instanceof ArrayBuffer, true);
+            test.assertAnd(Array.from(new Uint8Array(r.body)), [0]);
             test.done();
           });
       }
@@ -604,7 +602,7 @@ define(['util', 'require', './build/eventhandling', './build/googledrive',
         addMockRequestCallback(function() {
           mockRequestSuccess({
             status: 200,
-            arrayBuffer: new ArrayBufferMock("response-body")
+            arrayBuffer: new TextEncoder().encode("response-body").buffer
           })
         });
         env.connectedClient.get('/foo/bar').

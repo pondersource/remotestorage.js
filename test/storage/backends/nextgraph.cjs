@@ -38,7 +38,5 @@ module.exports = {
   // The wallet talks to its broker. The app itself makes no storage requests.
   isStorage: (url, { origin }) => url.startsWith(origin + '/broker/'),
 
-  known: {
-    'name with quotes, backslash and angle brackets': 'The NextGraph backend refuses a backslash in a name, and rs.js reports that as a network error and keeps retrying.'
-  }
+  known: {}
 };

@@ -266,6 +266,12 @@ Document reloads and interrupted uploads use the shared
 [interrupted-write recovery](./interrupted-writes.md) ownership and review API.
 The loopback and independent-provider browser gates include these cases.
 
+## Names
+
+File names are keys in the index, so they can hold any character, such as `?`,
+`#`, `\` or a `%` that is not part of an escape. Only `.`, `..` and empty names
+are refused. Such names never become part of a URL.
+
 ## Linked data for other apps
 
 See [Native data](./native-data.md) for storing records that other LWS apps can

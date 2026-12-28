@@ -156,6 +156,10 @@ describe('OneDrive experimental backend', function() {
   it('preserves Unicode names, text, JSON, binary bytes and MIME types', async function() {
     expect(decodeName(encodeName('café: notes?.json'))).to.equal('café: notes?.json');
     expect(decodeName(encodeName('\ufeffnotes'))).to.equal('\ufeffnotes');
+    expect(decodeName(encodeName('back\\slash'))).to.equal('back\\slash');
+    // The longest name still fits in 255 characters when it needs the alternate form.
+    expect(alternateName('x'.repeat(183)).length).to.be.at.most(255);
+    expect(() => encodeName('x'.repeat(184))).to.throw('Unsupported');
     expect(decodeRecord(JSON.parse(await encodeRecord('\ufeffhello', 'text/plain'))).body).to.equal('\ufeffhello');
     for (const [body, contentType, expected] of [
       ['hello 😀', 'text/plain;charset=utf-8', 'hello 😀'],
@@ -325,7 +329,7 @@ describe('OneDrive experimental backend', function() {
 
   it('rejects traversal and malformed paths before making network requests', async function() {
     const f = fixture(); await f.backend.connect(); const count = f.calls.length;
-    for (const path of ['/../a', '/a//b', '/a/./b', '/a\\b', 'relative']) {
+    for (const path of ['/../a', '/a//b', '/a/./b', 'relative']) {
       await expect(f.backend.get(path)).to.be.rejected;
     }
     expect(f.calls.length).to.equal(count);

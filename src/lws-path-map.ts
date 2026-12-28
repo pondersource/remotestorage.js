@@ -3,9 +3,9 @@ const INDEX_MEDIA_TYPE = 'application/vnd.remotestorage.lws-index+json';
 type Send = (url: string, init?: RequestInit) => Promise<Response>;
 type Index = { url: string; revision: string; entries: Record<string, string> };
 
+/** These paths are only keys in the index, and never become part of a URL. So names can hold any character. */
 function validPath(path: string): void {
-  if (!path.startsWith('/') || path.endsWith('/') || path.startsWith('//') || /[?#\\]/.test(path) ||
-    path.slice(1).split('/').some(part => !part || ['.', '..'].includes(decodeURIComponent(part)) || /[\\/]/.test(decodeURIComponent(part)))) {
+  if (!path.startsWith('/') || path.endsWith('/') || path.slice(1).split('/').some(part => ['', '.', '..'].includes(part))) {
     throw new Error('Invalid rs.js path in the LWS index.');
   }
 }

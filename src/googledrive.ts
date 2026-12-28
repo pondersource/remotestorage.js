@@ -27,6 +27,8 @@ const RS_DIR_MIME_TYPE = 'application/json; charset=UTF-8';
 
 class ListingChangedError extends Error {}
 
+interface DriveListItem { id: string; title: string; etag: string; mimeType: string; fileSize?: string; }
+
 let hasLocalStorage;
 
 /**
@@ -151,6 +153,12 @@ class GoogleDrive extends RemoteBase implements Remote {
   private changes: GoogleDriveChanges;
   private sessionVersion = 0;
   private mutationQueue?: Promise<void>;
+  /**
+   * Drive allows several folders with the same name, for example when two
+   * devices create one at the same moment. Listings show the contents of all of
+   * them. These are the other IDs of a path, next to the one in `_fileIdCache`.
+   */
+  private duplicateIds = new Map<string, string[]>();
 
   constructor(remoteStorage, clientId) {
     super(remoteStorage);
@@ -238,6 +246,7 @@ class GoogleDrive extends RemoteBase implements Remote {
   private resetSession (): void {
     this.sessionVersion++;
     this._fileIdCache.clear();
+    this.duplicateIds.clear();
     this.changes.reset();
   }
 
@@ -268,15 +277,20 @@ class GoogleDrive extends RemoteBase implements Remote {
    *
    * @protected
    */
-  async get (path: string, options: { ifNoneMatch?: string } = {}): Promise<RemoteResponse> {
+  get (path: string, options: { ifNoneMatch?: string } = {}): Promise<RemoteResponse> {
+    return this.retryListing(() => this.getOnce(path, options));
+  }
+
+  private async retryListing (operation: () => Promise<RemoteResponse>): Promise<RemoteResponse> {
     const sessionVersion = this.sessionVersion;
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.getOnce(path, options);
+        return await operation();
       } catch (error) {
-        // Initial change tracking can finish while the app's first read is in
+        // Initial change tracking can finish while the app's first request is in
         // flight. Discard that listing and read it again instead of reporting
-        // a network outage. Never retry into a replacement login session.
+        // a network outage. Writes look up their IDs before they change a file,
+        // so they can start again too. Never retry into a replacement login session.
         this.assertSession(sessionVersion);
         if (!(error instanceof ListingChangedError) || attempt >= 1) { throw error; }
         await this.changes.prepare();
@@ -318,7 +332,7 @@ class GoogleDrive extends RemoteBase implements Remote {
    * @protected
    */
   put (path: string, body: XMLHttpRequestBodyInit, contentType: string, options: { ifMatch?: string; ifNoneMatch?: string } = {}): Promise<RemoteResponse> {
-    return this.queueMutation(() => this.putOnce(path, body, contentType, options));
+    return this.queueMutation(() => this.retryListing(() => this.putOnce(path, body, contentType, options)));
   }
 
   private putOnce (path: string, body: XMLHttpRequestBodyInit, contentType: string, options: { ifMatch?: string; ifNoneMatch?: string }): Promise<RemoteResponse> {
@@ -373,7 +387,7 @@ class GoogleDrive extends RemoteBase implements Remote {
    * @protected
    */
   delete (path: string, options: { ifMatch?: string } = {}): Promise<RemoteResponse> {
-    return this.queueMutation(() => this.deleteOnce(path, options));
+    return this.queueMutation(() => this.retryListing(() => this.deleteOnce(path, options)));
   }
 
   // Writes invalidate shared path lookups. Serialize them so a batch of uploads
@@ -404,7 +418,8 @@ class GoogleDrive extends RemoteBase implements Remote {
         return Promise.resolve({statusCode: options.ifMatch ? 412 : 200});
       }
 
-      return this._getMeta(id).then((meta) => {
+      const otherIds = this.duplicateIds.get(fullPath) || [];
+      return this._getMeta(id).then(async (meta) => {
         this.assertSession(sessionVersion);
         if (!meta) { return { statusCode: options.ifMatch ? 412 : 200 }; }
         let etagWithoutQuotes;
@@ -413,6 +428,13 @@ class GoogleDrive extends RemoteBase implements Remote {
         }
         if (options && options.ifMatch && (options.ifMatch !== etagWithoutQuotes)) {
           return {statusCode: 412, revision: etagWithoutQuotes};
+        }
+
+        // First the ones that listings hide, or they would appear after the deletion.
+        for (const otherId of otherIds) {
+          const response = await this._request('DELETE', BASE_URL + '/drive/v2/files/' + encodeURIComponent(otherId), {});
+          this.assertSession(sessionVersion);
+          if (![200, 204, 404].includes(response.status)) { throw new Error('Delete failed: ' + response.status); }
         }
 
         const headers = options.ifMatch ? { 'If-Match': this.addQuotes(options.ifMatch) } : {};
@@ -640,12 +662,70 @@ class GoogleDrive extends RemoteBase implements Remote {
     const id = await this._getFileId(path);
     this.assertSession(sessionVersion);
     if (!id) { return { statusCode: 404 }; }
+    const itemsMap = Object.create(null);
+    const ids = new Map<string, string>();
+    const duplicates = new Map<string, string[]>();
+    for (const folderId of [id, ...(this.duplicateIds.get(path) || [])]) {
+      const folders = new Map<string, string[]>(), documents = new Set<string>();
+      for (const item of await this._listItems(path, folderId)) {
+        const folder = item.mimeType === GD_DIR_MIME_TYPE;
+        const name = item.title + (folder ? '/' : '');
+        const itemPath = path + cleanPath(name);
+        if (folder) {
+          // Older clients used the last one. Keep it as the first choice, so that they and we agree.
+          folders.set(itemPath, [item.id, ...(folders.get(itemPath) || [])]);
+        } else {
+          if (documents.has(name)) { throw new Error('Ambiguous duplicate Google Drive filename: ' + item.title); }
+          documents.add(name);
+          // The same document in a second folder with this path. Keep using the one that older clients see.
+          if (ids.has(itemPath)) {
+            duplicates.set(itemPath, [...(duplicates.get(itemPath) || []), item.id]);
+            continue;
+          }
+          ids.set(itemPath, item.id);
+        }
+        itemsMap[name] = folder ? { ETag: revision || this.stripQuotes(item.etag) } : {
+          ETag: this.stripQuotes(item.etag),
+          'Content-Type': item.mimeType,
+          'Content-Length': item.fileSize
+        };
+      }
+      for (const [itemPath, folderIds] of folders) {
+        const all = [...(ids.has(itemPath) ? [ids.get(itemPath), ...(duplicates.get(itemPath) || [])] : []), ...folderIds];
+        ids.set(itemPath, all[0]);
+        duplicates.set(itemPath, all.slice(1));
+      }
+    }
+    // Publish only complete listings, and never restore IDs invalidated by a
+    // concurrent change feed response or a replacement login session.
+    if (generation !== this.changes.generation) {
+      throw new ListingChangedError('Google Drive changed during listing. Retry the operation.');
+    }
+    this._fileIdCache.removeChildren(path);
+    for (const [itemPath, itemId] of ids) { this._fileIdCache.set(itemPath, itemId); }
+    for (const itemPath of this.duplicateIds.keys()) {
+      if (itemPath.startsWith(path) && itemPath !== path) { this.duplicateIds.delete(itemPath); }
+    }
+    for (const [itemPath, otherIds] of duplicates) { this.duplicateIds.set(itemPath, otherIds); }
+    this.changes.markListed(path, revision);
+    return { statusCode: 200, body: Object.fromEntries(Object.entries(itemsMap)), contentType: RS_DIR_MIME_TYPE, revision };
+  }
+
+  /**
+   * List the items in one folder, all pages of it.
+   *
+   * @param {string} path - Directory path
+   * @param {string} id - File ID of the directory
+   *
+   * @private
+   */
+  private async _listItems (path: string, id: string): Promise<DriveListItem[]> {
+    const sessionVersion = this.sessionVersion;
     const query = '\'' + id + '\' in parents';
     const fields = 'nextPageToken,incompleteSearch,items(downloadUrl,etag,fileSize,id,mimeType,title,labels)';
     const url = BASE_URL + '/drive/v2/files?q=' + encodeURIComponent(query) +
       '&fields=' + encodeURIComponent(fields) + '&maxResults=1000&trashed=false';
-    const itemsMap = Object.create(null);
-    const ids = new Map<string, string>();
+    const items: DriveListItem[] = [];
     const seen = new Set<string>();
     let pageToken: string;
     do {
@@ -669,21 +749,7 @@ class GoogleDrive extends RemoteBase implements Remote {
           throw new Error('Invalid Google Drive listing item.');
         }
         if (item.title.includes('/')) { throw new Error('Google Drive filenames containing / cannot be represented as remoteStorage paths.'); }
-        const folder = item.mimeType === GD_DIR_MIME_TYPE;
-        const name = item.title + (folder ? '/' : '');
-        if (Object.prototype.hasOwnProperty.call(itemsMap, name)) {
-          if (!folder) { throw new Error('Ambiguous duplicate Google Drive filename: ' + item.title); }
-          // Older clients could create duplicate directories and used the final
-          // matching entry. Preserve that hierarchy so upgrades retain access to
-          // existing data. Ambiguous documents still fail rather than overwrite.
-          console.warn('Duplicate Google Drive directory; retaining the legacy folder selection.');
-        }
-        ids.set(path + cleanPath(name), item.id);
-        itemsMap[name] = folder ? { ETag: revision || this.stripQuotes(item.etag) } : {
-          ETag: this.stripQuotes(item.etag),
-          'Content-Type': item.mimeType,
-          'Content-Length': item.fileSize
-        };
+        items.push(item);
       }
       pageToken = data.nextPageToken;
       if (pageToken !== undefined && (typeof pageToken !== 'string' || !pageToken || seen.has(pageToken))) {
@@ -691,15 +757,7 @@ class GoogleDrive extends RemoteBase implements Remote {
       }
       if (pageToken) { seen.add(pageToken); }
     } while (pageToken);
-    // Publish only complete listings, and never restore IDs invalidated by a
-    // concurrent change feed response or a replacement login session.
-    if (generation !== this.changes.generation) {
-      throw new ListingChangedError('Google Drive changed during listing. Retry the operation.');
-    }
-    this._fileIdCache.removeChildren(path);
-    for (const [itemPath, itemId] of ids) { this._fileIdCache.set(itemPath, itemId); }
-    this.changes.markListed(path, revision);
-    return { statusCode: 200, body: Object.fromEntries(Object.entries(itemsMap)), contentType: RS_DIR_MIME_TYPE, revision };
+    return items;
   }
 
   /**
@@ -759,6 +817,7 @@ class GoogleDrive extends RemoteBase implements Remote {
         if (typeof meta.id !== 'string' || !meta.id) { throw new Error('Missing Google Drive folder ID.'); }
         this.changes.invalidate();
         this._fileIdCache.set(path, meta.id);
+        this.duplicateIds.delete(path);
         return Promise.resolve(meta.id);
       });
     });

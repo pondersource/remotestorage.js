@@ -28,6 +28,16 @@ test('create, reload, list, update and delete work with opaque server-assigned U
   assert.deepEqual(Object.keys((await lws.get('/')).body), []);
   assert.equal([...server.resources.values()].filter(r => r.type !== media).length, 0);
 });
+test('names that cannot be part of a URL live in the index', async t => {
+  const server = await createServer(); t.after(server.close);
+  const lws = await client(server);
+  const names = ['a?b#c', 'back\\slash', '100% %zz', '%2e%2e', '%2Fescape'];
+  for (const name of names) { assert.equal((await lws.put('/odd/' + name, name, 'text/plain')).statusCode, 201); }
+  const fresh = await client(server);
+  assert.deepEqual(Object.keys((await fresh.get('/odd/')).body).sort(), [...names].sort());
+  for (const name of names) { assert.equal((await fresh.get('/odd/' + name)).body, name); }
+  await assert.rejects(lws.put('/odd/../escape', 'x', 'text/plain'), /path/);
+});
 test('two clients creating the same rs.js path do not overwrite the winning file', async t => {
   const server = await createServer(); t.after(server.close);
   const first = await client(server);

@@ -120,6 +120,10 @@ can request reconnection.
 
 Duplicate sibling filenames are rejected because Drive allows multiple IDs with
 the same name, which cannot be represented unambiguously in remoteStorage paths.
+Folders are different: two devices that create the same folder at the same
+moment get two folders with one name. Listings show the contents of both, and new
+files go into the one that older versions of rs.js use. If both folders have a file
+with the same name, that folder's file counts, and deleting the file deletes both.
 Names containing `/` are also rejected. Other names, including spaces, percent
 signs, apostrophes and Unicode, are returned unchanged in listings and can be
 passed directly to file operations.
