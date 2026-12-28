@@ -515,7 +515,7 @@ export class BaseClient {
     }
 
     return this.storage.put(this.makePath(path), body, contentType).then((r: QueuedRequestResponse) => {
-      if (r.statusCode === 200 || r.statusCode === 201) {
+      if ([200, 201, 204].includes(r.statusCode)) {
         return r.revision;
       } else {
         return Promise.reject("Request (PUT " + this.makePath(path) + ") failed with status: " + r.statusCode);
@@ -613,7 +613,7 @@ export class BaseClient {
     }
 
     return this.storage.put(this.makePath(path), JSON.stringify(object), 'application/json; charset=UTF-8').then((r: QueuedRequestResponse) => {
-      if (r.statusCode === 200 || r.statusCode === 201) {
+      if ([200, 201, 204].includes(r.statusCode)) {
         return r.revision;
       } else {
         return Promise.reject("Request (PUT " + this.makePath(path) + ") failed with status: " + r.statusCode);
