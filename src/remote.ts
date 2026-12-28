@@ -245,6 +245,11 @@ export interface Remote {
    * the cache then leave out folders that hold no documents. @internal
    */
   keepsEmptyFolders?: boolean;
+  /**
+   * Whether an upload that is cut off can leave a document empty or incomplete
+   * on this storage, instead of keeping the previous version. @internal
+   */
+  keepsPartialUploads?: boolean;
 
   /**
    * Whether other people can read documents under `/public/` at the address

@@ -102,6 +102,9 @@ module.exports = {
   isWrite: request => ['PUT', 'POST', 'PATCH', 'DELETE'].includes(request.method()) &&
     !request.url().includes('/.notifications/'),
 
+  // The server keeps its data in memory here. With files it does this by itself.
+  partialUploads: true,
+
   known: {
     'content type with parameters': 'Community Solid Server 7.3.1 drops the quotes around parameter values.',
     'ten folders deep, and gone after deleting the only file': 'rs.js watches at most ' +

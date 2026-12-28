@@ -24,6 +24,13 @@ describe('public module writes', () => {
   }
 });
 
+describe('cached reads', () => {
+  it('work before sync exists', async () => {
+    const local = { get: sinon.stub().resolves({ statusCode: 200, body: 'cached' }) };
+    expect((await SyncedGetPutDelete.get.call({ local, remote: {} }, '/notes/a', false)).body).to.equal('cached');
+  });
+});
+
 describe('public module deletion', () => {
   for (const backend of ['dropbox', 'googledrive', 'solid']) {
     it('waits for ' + backend + ' removal of an uncached public file', async () => {

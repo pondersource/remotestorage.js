@@ -315,6 +315,31 @@ test.describe('bad connections', () => {
     });
   }
 
+  // An empty file can stay behind when an upload is cut off, on a server that empties the file first.
+  test('an upload is cut off and leaves an empty JSON file', async ({ connect, backend }) => {
+    test.skip(!backend.partialUploads, 'This storage keeps the previous version until an upload is complete.');
+    const { first, second } = await roundTrip(connect, 'cut.json', '{"version":1}', 'application/json');
+    let cut = false;
+    await first.setFault(async ({ route, request, write }) => {
+      if (cut || request.method() !== 'PUT') { return cut && write; }
+      await route.fetch({ postData: Buffer.alloc(0) });
+      cut = true;
+      await route.abort('connectionreset');
+      return true;
+    });
+    await first.store('cut.json', '{"version":2}', 'application/json');
+    await expect.poll(async () => { await first.sync(); return cut; }, { timeout: 30000 }).toBe(true);
+    await first.goOffline();
+    await second.sync();
+    await second.sync();
+    expect(await second.text('cut.json')).toBe('{"version":1}');
+    await first.goOnline();
+    await first.settle();
+    expect(await first.text('cut.json')).toBe('{"version":2}');
+    await second.receives('cut.json', '{"version":2}');
+    expect([...await first.events('conflicts'), ...await second.events('conflicts')]).toEqual([]);
+  });
+
   for (const status of [429, 500, 503]) {
     test('the storage answers ' + status + ' to an upload', async ({ connect }) => {
       const first = await connect();
@@ -567,6 +592,10 @@ test.describe('sessions and requests', () => {
     expect([200, 201, 204]).toContain((await put('two', { ifMatch: revision })).statusCode);
     expect((await put('stale', { ifMatch: revision })).statusCode).toBe(412);
     expect((await first.call('remote', 'delete', 'guarded.txt', { ifMatch: revision })).statusCode).toBe(412);
-    expect((await first.call('remote', 'get', 'guarded.txt', {})).body).toEqual({ text: 'two' });
+    const current = await first.call('remote', 'get', 'guarded.txt', {});
+    expect(current.body).toEqual({ text: 'two' });
+    expect([200, 204]).toContain((await first.call('remote', 'delete', 'guarded.txt', { ifMatch: current.revision })).statusCode);
+    expect((await put('back', { ifMatch: current.revision })).statusCode).toBe(412);
+    expect((await first.call('remote', 'get', 'guarded.txt', {})).statusCode).toBe(404);
   });
 });

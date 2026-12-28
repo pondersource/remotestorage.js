@@ -28,7 +28,7 @@ const SyncedGetPutDelete = {
       } else if (typeof maxAge !== 'number' && maxAge !== false) {
         return Promise.reject(`Argument 'maxAge' must be 'false' or a number`);
       }
-      const result = this.local.get(path, maxAge, this.sync.queueGetRequest.bind(this.sync));
+      const result = this.local.get(path, maxAge, (path2: string) => this.sync.queueGetRequest(path2));
       if (!isFolder(path) || !this.remote?.keepsEmptyFolders) { return result; }
       return result.then(async response => response.statusCode !== 200 ? response :
         { ...response, body: await this.local.withoutEmptyFolders(path, response.body) });
