@@ -193,7 +193,9 @@ export class Solid extends RemoteBase implements Remote {
     if (relative.split('/').some(part => part === '.' || part === '..')) {
       throw new Error('Solid resource paths must not contain dot segments.');
     }
-    return this.selectedPodURL + cleanPath(relative);
+    // Solid servers compare the login proof with their own form of the address,
+    // which has a plain apostrophe where cleanPath() writes %27.
+    return this.selectedPodURL + cleanPath(relative).replace(/%27/g, "'");
   }
 
   /** Resource URL; public-scope files are shared read-only before returning. */
