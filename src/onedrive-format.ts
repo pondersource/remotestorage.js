@@ -30,17 +30,33 @@ export function encodeName(name: string): string {
   return encoded;
 }
 
+/**
+ * OneDrive ignores capitals in names, and base64url does not: "Team b" and
+ * "Team H" are the same name there. This is the name of an item whose normal
+ * name is taken by such another one. The suffix is an FNV-1a hash of the name.
+ */
+export function alternateName(name: string): string {
+  /* eslint-disable no-bitwise */
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(name)) { hash = Math.imul(hash ^ byte, 0x01000193) >>> 0; }
+  /* eslint-enable no-bitwise */
+  return encodeName(name) + '.' + hash.toString(36);
+}
+
 export function decodeName(name: string): string | undefined {
   if (!name.startsWith('rs-')) { return undefined; }
   try {
-    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(unbase64url(name.slice(3)));
-    return encodeName(decoded) === name ? decoded : undefined;
+    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(unbase64url(name.slice(3).split('.')[0]));
+    return [encodeName(decoded), alternateName(decoded)].includes(name) ? decoded : undefined;
   } catch { return undefined; }
 }
 
+/** The names in a path, after checking that OneDrive can hold them. */
 export function pathSegments(path: string): string[] {
   if (!path.startsWith('/') || path.includes('//')) { throw new Error('Invalid OneDrive storage path.'); }
-  return path.slice(1).replace(/\/$/, '').split('/').filter(Boolean).map(encodeName);
+  const names = path.slice(1).replace(/\/$/, '').split('/').filter(Boolean);
+  names.forEach(encodeName);
+  return names;
 }
 
 export async function encodeRecord(body: XMLHttpRequestBodyInit, contentType: string): Promise<string> {

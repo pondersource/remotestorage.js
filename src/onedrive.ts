@@ -2,7 +2,7 @@ import { setOwn } from './util';
 import { PublicClientApplication, type AccountInfo, type IPublicClientApplication } from '@azure/msal-browser';
 import { RemoteBase, type Remote, type RemoteResponse, type RemoteSettings } from './remote';
 import type RemoteStorage from './remotestorage';
-import { decodeName, decodeRecord, encodeRecord, pathSegments } from './onedrive-format';
+import { alternateName, decodeName, decodeRecord, encodeName, encodeRecord, pathSegments } from './onedrive-format';
 import UnauthorizedError from './unauthorized-error';
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
@@ -15,6 +15,13 @@ interface DriveItem {
   folder?: object;
   '@microsoft.graph.downloadUrl'?: string;
 }
+
+interface Found { response: Response; item?: DriveItem }
+
+const itemPath = (id: string): string => '/me/drive/items/' + encodeURIComponent(id);
+const childPath = (parent: string, encoded: string): string => itemPath(parent) + ':/' + encoded;
+/** Whether OneDrive answered with an item whose name differs in capitals. */
+const isOther = (item: DriveItem, name: string): boolean => !!item.name && item.name !== encodeName(name);
 
 /** Experimental OneDrive app-folder backend. MSAL owns PKCE and token renewal.
  * Uses a shared OAuth application registration to share data between app origins.
@@ -31,6 +38,8 @@ class OneDrive extends RemoteBase implements Remote {
   private initialized: Promise<void>;
   private account: AccountInfo;
   private root: string;
+  /** Ids of folders by path, so that reading does not look up every parent. */
+  private folders = new Map<string, string>();
   private generation = 0;
   private previousRemote: Remote;
 
@@ -135,6 +144,7 @@ class OneDrive extends RemoteBase implements Remote {
     const root = await response.json() as DriveItem;
     if (!root.id || !root.folder || generation !== this.generation) { throw new Error('OneDrive app folder is unavailable.'); }
     this.root = root.id;
+    this.folders.clear();
     this.userAddress = this.account.username || this.account.homeAccountId;
     this.connected = true;
     this.rs.setBackend('onedrive');
@@ -190,18 +200,51 @@ class OneDrive extends RemoteBase implements Remote {
     this.rs._emit(online ? 'network-online' : 'network-offline');
   }
 
-  private itemPath(path: string): string {
+  /** The names in a path. Refuses it before any request when OneDrive cannot hold it. */
+  private names(path: string): string[] {
     if (!this.root || !this.connected) { throw new Error('OneDrive is not connected.'); }
-    const parts = pathSegments(path);
-    return '/me/drive/items/' + encodeURIComponent(this.root) + (parts.length ? ':/' + parts.join('/') : '');
+    return pathSegments(path);
   }
 
-  private async metadata(path: string): Promise<{ response: Response; item?: DriveItem }> {
+  private async fetchItem(endpoint: string): Promise<Found> {
     const generation = this.generation;
-    const response = await this.send(this.itemPath(path));
+    const response = await this.send(endpoint);
     const item = response.ok ? await response.json() : undefined;
     this.assertGeneration(generation);
     return { response, item };
+  }
+
+  /**
+   * Find one name in a folder. OneDrive also answers with an item whose name
+   * differs in capitals. That is another document, and then this one can only
+   * be under its alternate name. It stays there when the other one is deleted.
+   */
+  private async child(parent: string, name: string): Promise<Found> {
+    const found = await this.fetchItem(childPath(parent, encodeName(name)));
+    if (found.response.status !== 404 && !(found.item && isOther(found.item, name))) { return found; }
+    return this.fetchItem(childPath(parent, alternateName(name)));
+  }
+
+  private async metadata(path: string): Promise<Found> {
+    const names = this.names(path);
+    if (!names.length) { return this.fetchItem(itemPath(this.root)); }
+    const parents = '/' + names.slice(0, -1).map(name => name + '/').join('');
+    const known = this.folders.get(parents);
+    if (known) {
+      const found = await this.child(known, names[names.length - 1]);
+      if (found.response.status !== 404) { return found; }
+      // The folder may have been deleted and created again.
+      this.folders.delete(parents);
+    }
+    let found: Found, parent = this.root, folder = '/';
+    for (const [index, name] of names.entries()) {
+      found = await this.child(parent, name);
+      if (!found.item || index === names.length - 1) { break; }
+      parent = found.item.id;
+      folder += name + '/';
+      this.folders.set(folder, parent);
+    }
+    return found;
   }
 
   async get(path: string, options: { ifMatch?: string; ifNoneMatch?: string } = {}): Promise<RemoteResponse> {
@@ -231,6 +274,7 @@ class OneDrive extends RemoteBase implements Remote {
           const name = decodeName(child.name);
           if (name === undefined) { continue; }
           if (!child.eTag) { throw new Error('OneDrive returned a child without a validator.'); }
+          if (child.folder && child.id) { this.folders.set(path + name + '/', child.id); }
           setOwn(items, name + (child.folder ? '/' : ''), { ETag: this.stripQuotes(child.eTag) });
         }
         next = data['@odata.nextLink'];
@@ -259,45 +303,67 @@ class OneDrive extends RemoteBase implements Remote {
     return { statusCode: 200, revision: this.stripQuotes(item.eTag), ...decoded };
   }
 
-  private async ensureParents(path: string, generation: number): Promise<RemoteResponse | undefined> {
-    const parts = pathSegments(path);
-    let parent = this.root;
-    for (const name of parts.slice(0, -1)) {
+  private async createFolder(parent: string, name: string): Promise<Found> {
+    let found: Found;
+    for (const encoded of [encodeName(name), alternateName(name)]) {
+      const generation = this.generation;
+      const response = await this.send(itemPath(parent) + '/children', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: encoded, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }) });
       this.assertGeneration(generation);
-      const endpoint = '/me/drive/items/' + encodeURIComponent(parent);
-      let response = await this.send(endpoint + ':/' + name);
-      this.assertGeneration(generation);
-      if (response.status === 404) {
-        response = await this.send(endpoint + '/children', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }) });
-        if (response.status === 409) { response = await this.send(endpoint + ':/' + name); }
-      }
-      if (!response.ok) { return { statusCode: response.status }; }
-      const item = await response.json() as DriveItem;
-      this.assertGeneration(generation);
-      if (!item.folder || !item.id) { throw new Error('OneDrive parent is not a folder.'); }
-      parent = item.id;
+      if (response.status !== 409) { return { response, item: response.ok ? await response.json() : undefined }; }
+      // Another client created it meanwhile, or the name is taken by another folder.
+      found = await this.child(parent, name);
+      if (found.response.status !== 404) { return found; }
     }
+    return found;
+  }
+
+  /** The id of the folder that holds a document, created when needed. */
+  private async ensureParents(names: string[], generation: number): Promise<{ parent?: string; error?: RemoteResponse }> {
+    let parent = this.root;
+    for (const name of names.slice(0, -1)) {
+      let found = await this.child(parent, name);
+      if (found.response.status === 404) { found = await this.createFolder(parent, name); }
+      this.assertGeneration(generation);
+      if (!found.response.ok) { return { error: { statusCode: found.response.status } }; }
+      if (!found.item.folder || !found.item.id) { throw new Error('OneDrive parent is not a folder.'); }
+      parent = found.item.id;
+    }
+    return { parent };
   }
 
   async put(path: string, body: XMLHttpRequestBodyInit, contentType: string,
     options: { ifMatch?: string; ifNoneMatch?: string } = {}): Promise<RemoteResponse> {
     if (path.endsWith('/')) { throw new Error('Cannot PUT a OneDrive folder.'); }
     const generation = this.generation;
-    this.itemPath(path);
+    const names = this.names(path), name = names[names.length - 1];
     const payload = await encodeRecord(body, contentType);
     this.assertGeneration(generation);
-    const parentError = await this.ensureParents(path, generation);
-    if (parentError) { return parentError; }
-    this.assertGeneration(generation);
+    const { parent, error } = await this.ensureParents(names, generation);
+    if (error) { return error; }
     const headers = new Headers({ 'Content-Type': 'application/json' });
     if (options.ifMatch) { headers.set('If-Match', this.addQuotes(options.ifMatch)); }
     const createOnly = options.ifNoneMatch === '*';
     if (options.ifNoneMatch && !createOnly) { throw new Error('Unsupported OneDrive write condition.'); }
-    // Fail atomically on a name collision instead of silently replacing it.
-    const response = await this.send(this.itemPath(path) + ':/content' +
-      (createOnly ? '?@microsoft.graph.conflictBehavior=fail' : ''), { method: 'PUT', headers, body: payload });
-    if (createOnly && response.status === 409) { return { statusCode: 412 }; }
+    const write = async (encoded: string, fail: boolean) => {
+      this.assertGeneration(generation);
+      return this.send(childPath(parent, encoded) + ':/content' +
+        (fail ? '?@microsoft.graph.conflictBehavior=fail' : ''), { method: 'PUT', headers, body: payload });
+    };
+    const found = await this.child(parent, name);
+    if (!found.response.ok && found.response.status !== 404) { return { statusCode: found.response.status }; }
+    if (found.item ? createOnly : options.ifMatch) { return { statusCode: 412 }; }
+    let response: Response;
+    if (found.item) { response = await write(found.item.name, false); }
+    else {
+      // Fail atomically on a name collision instead of silently replacing it.
+      response = await write(encodeName(name), true);
+      if (response.status === 409) {
+        const taken = await this.fetchItem(childPath(parent, encodeName(name)));
+        if (taken.item && isOther(taken.item, name)) { response = await write(alternateName(name), true); }
+      }
+      if (response.status === 409) { return { statusCode: 412 }; }
+    }
     if (!response.ok) { return { statusCode: response.status }; }
     const item = await response.json() as DriveItem;
     this.assertGeneration(generation);
@@ -309,7 +375,10 @@ class OneDrive extends RemoteBase implements Remote {
     if (path.endsWith('/')) { throw new Error('Cannot delete a OneDrive folder through rs.js.'); }
     const headers = new Headers();
     if (options.ifMatch) { headers.set('If-Match', this.addQuotes(options.ifMatch)); }
-    const response = await this.send(this.itemPath(path), { method: 'DELETE', headers });
+    // Not by name: that could be another item whose name differs in capitals.
+    const { response: found, item } = await this.metadata(path);
+    if (!found.ok) { return { statusCode: found.status }; }
+    const response = await this.send(itemPath(item.id), { method: 'DELETE', headers });
     return { statusCode: response.status };
   }
 

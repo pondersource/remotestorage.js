@@ -3,7 +3,7 @@ import chaiAsPromised from 'chai-as-promised';
 use(chaiAsPromised);
 import OneDrive from '../../build/onedrive.js';
 import { RemoteStorage } from '../../build/remotestorage.js';
-import { encodeName, decodeName, encodeRecord, decodeRecord } from '../../build/onedrive-format.js';
+import { alternateName, encodeName, decodeName, encodeRecord, decodeRecord } from '../../build/onedrive-format.js';
 import { jsonReadbackContract } from '../helpers/json-readback-contract.mjs';
 import { syncFolderListing } from '../helpers/sync-folder-listing.mjs';
 
@@ -21,6 +21,8 @@ function fixture() {
   routes.set('https://graph.microsoft.com/v1.0/me/drive/special/approot', () => json({ id: 'root', folder: {} }));
   backend.request = async (url, init = {}) => {
     calls.push({ url, init });
+    // The name for an item whose normal name is taken. Nothing has it unless a test says so.
+    if (!routes.has(url) && /\/rs-[\w-]+\.\w+$/.test(url)) return json(null, 404);
     if (!routes.has(url)) throw new Error('Unexpected URL: ' + url);
     return routes.get(url)(init);
   };
@@ -225,6 +227,13 @@ describe('OneDrive experimental backend', function() {
       expect(new Headers(init.headers).get('If-Match')).to.equal('"old"');
       return json(null, 412);
     });
+    let conditional = 0;
+    f.routes.set(item + encodeName('note'), () => json({ id: 'note', name: encodeName('note'), eTag: '"newer"' }));
+    const content = f.routes.get(item + encodeName('note') + ':/content');
+    f.routes.set(item + encodeName('note') + ':/content', init => { conditional++; return content(init); });
+    expect((await f.backend.put('/note', 'new', 'text/plain', { ifMatch: 'old' })).statusCode).to.equal(412);
+    expect(conditional).to.equal(1);
+    f.routes.set(item + encodeName('note'), () => json(null, 404));
     f.routes.set(item + encodeName('note') + ':/content?@microsoft.graph.conflictBehavior=fail', () => json(null, 409));
     expect((await f.backend.put('/note', 'new', 'text/plain', { ifMatch: 'old' })).statusCode).to.equal(412);
     expect((await f.backend.put('/note', 'new', 'text/plain', { ifNoneMatch: '*' })).statusCode).to.equal(412);
@@ -232,7 +241,8 @@ describe('OneDrive experimental backend', function() {
 
   it('returns the write validator and preserves the single record envelope', async function() {
     const f = fixture(); await f.backend.connect();
-    f.routes.set(item + encodeName('note') + ':/content', init => {
+    f.routes.set(item + encodeName('note'), () => json(null, 404));
+    f.routes.set(item + encodeName('note') + ':/content?@microsoft.graph.conflictBehavior=fail', init => {
       expect(decodeRecord(JSON.parse(init.body))).to.deep.equal({ body: 'new', contentType: 'text/plain' });
       return json({ id: 'note', eTag: '"new1"' }, 201);
     });
@@ -246,18 +256,69 @@ describe('OneDrive experimental backend', function() {
     f.routes.set('https://graph.microsoft.com/v1.0/me/drive/items/root/children', init => {
       expect(JSON.parse(init.body)['@microsoft.graph.conflictBehavior']).to.equal('fail'); return json(null, 409);
     });
-    f.routes.set(item + encodeName('notes') + '/' + encodeName('a') + ':/content', () => json({ eTag: '"new"' }, 201));
+    const a = 'https://graph.microsoft.com/v1.0/me/drive/items/parent:/' + encodeName('a');
+    f.routes.set(a, () => json(null, 404));
+    f.routes.set(a + ':/content?@microsoft.graph.conflictBehavior=fail', () => json({ eTag: '"new"' }, 201));
     expect((await f.backend.put('/notes/a', 'hello', 'text/plain')).statusCode).to.equal(201);
   });
 
   it('deletes conditionally, forbids folders, and never publishes a private record', async function() {
     const f = fixture(); await f.backend.connect();
-    f.routes.set(item + encodeName('note'), init => {
+    f.routes.set(item + encodeName('note'), () => json({ id: 'note', name: encodeName('note'), eTag: '"1"' }));
+    f.routes.set('https://graph.microsoft.com/v1.0/me/drive/items/note', init => {
       expect(init.method).to.equal('DELETE'); expect(new Headers(init.headers).get('If-Match')).to.equal('"1"'); return json(null, 204);
     });
     expect((await f.backend.delete('/note', { ifMatch: '1' })).statusCode).to.equal(204);
     await expect(f.backend.delete('/notes/')).to.be.rejectedWith('folder');
     expect(await f.backend.getItemURL('/public/note')).to.equal(undefined);
+  });
+
+  it('gives names that OneDrive cannot tell apart different ones, and reads both forms', function() {
+    expect(encodeName('Team b').toLowerCase()).to.equal(encodeName('Team H').toLowerCase());
+    expect(alternateName('Team b').toLowerCase()).not.to.equal(alternateName('Team H').toLowerCase());
+    for (const name of ['Team b', 'Team H', 'café 日本']) {
+      expect(decodeName(encodeName(name))).to.equal(name);
+      expect(decodeName(alternateName(name))).to.equal(name);
+    }
+    expect(decodeName(encodeName('Team b') + '.wrong')).to.equal(undefined);
+  });
+
+  it('never reads, replaces or deletes an item whose name only differs in capitals', async function() {
+    const f = fixture(); await f.backend.connect();
+    const other = { id: 'b', name: encodeName('Team b'), eTag: '"b1"' }, writes = [];
+    let own;
+    f.routes.set(item + encodeName('Team H'), () => json(other));
+    f.routes.set(item + alternateName('Team H'), () => own ? json(own) : json(null, 404));
+    f.routes.set(item + encodeName('Team H') + ':/content', init => {
+      expect(new Headers(init.headers).get('If-Match')).to.equal('"h1"'); return json(null, 412);
+    });
+    f.routes.set(item + encodeName('Team H') + ':/content?@microsoft.graph.conflictBehavior=fail', () => json(null, 409));
+    f.routes.set(item + alternateName('Team H') + ':/content?@microsoft.graph.conflictBehavior=fail', () => {
+      own = { id: 'h', name: alternateName('Team H'), eTag: '"h1"' }; writes.push('create'); return json(own, 201);
+    });
+    f.routes.set(item + alternateName('Team H') + ':/content', () => { own.eTag = '"h2"'; writes.push('update'); return json(own); });
+    f.routes.set('https://graph.microsoft.com/v1.0/me/drive/items/h', () => { own = undefined; writes.push('delete'); return json(null, 204); });
+
+    expect((await f.backend.get('/Team H')).statusCode).to.equal(404);
+    expect((await f.backend.delete('/Team H')).statusCode).to.equal(404);
+    expect(await f.backend.put('/Team H', 'h', 'text/plain', { ifNoneMatch: '*' })).to.deep.equal({ statusCode: 201, revision: 'h1' });
+    expect((await f.backend.put('/Team H', 'h', 'text/plain', { ifNoneMatch: '*' })).statusCode).to.equal(412);
+    expect(await f.backend.put('/Team H', 'h', 'text/plain', { ifMatch: 'h1' })).to.deep.equal({ statusCode: 200, revision: 'h2' });
+    expect((await f.backend.delete('/Team H', { ifMatch: 'h2' })).statusCode).to.equal(204);
+    expect(writes).to.deep.equal(['create', 'update', 'delete']);
+  });
+
+  it('looks a folder up again when the one it knew is gone', async function() {
+    const f = fixture(); await f.backend.connect();
+    const graph = 'https://graph.microsoft.com/v1.0/me/drive/items/', note = encodeName('note');
+    let folder = 'old';
+    f.routes.set(item + encodeName('notes'), () => json({ id: folder, name: encodeName('notes'), folder: {}, eTag: '"f"' }));
+    for (const id of ['old', 'new']) {
+      f.routes.set(graph + id + ':/' + note, () => id === folder ? json({ id: 'note', name: note, eTag: '"1"' }) : json(null, 404));
+    }
+    expect((await f.backend.get('/notes/note', { ifNoneMatch: '1' })).statusCode).to.equal(304);
+    folder = 'new';
+    expect((await f.backend.get('/notes/note', { ifNoneMatch: '1' })).statusCode).to.equal(304);
   });
 
   it('rejects traversal and malformed paths before making network requests', async function() {

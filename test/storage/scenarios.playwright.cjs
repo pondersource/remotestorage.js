@@ -75,6 +75,18 @@ test.describe('names', () => {
     const second = await connect();
     await second.receives('Team b', 'about b');
     await second.receives('Team H', 'about H');
+    // Also as folders (bGFi and bGFI), and each keeps its own changes.
+    await second.store('folders/lab/note.txt', 'in b');
+    await second.settle();
+    await second.store('folders/laH/note.txt', 'in H');
+    await second.store('Team H', 'new about H');
+    await second.call('remove', 'Team b');
+    await second.settle();
+    await first.receives('folders/lab/note.txt', 'in b');
+    await first.receives('folders/laH/note.txt', 'in H');
+    await first.receives('Team H', 'new about H');
+    await first.receives('Team b', undefined);
+    expect(await first.call('list')).toEqual(['Team H', 'folders/']);
   });
 
   test('a name that a storage may refuse does not hold up other files', async ({ connect }) => {
