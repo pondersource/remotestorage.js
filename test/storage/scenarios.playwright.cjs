@@ -467,6 +467,9 @@ test.describe('two browsers', () => {
     const { first, second } = await diverge(connect, undefined, 'still working on it');
     await first.settle();
     await first.receives('shared.txt', 'still working on it');
+    await expect.poll(() => first.call('list')).toEqual(['shared.txt']);
+    await first.reload();
+    await expect.poll(() => first.call('list')).toEqual(['shared.txt']);
     await second.receives('shared.txt', 'still working on it');
   });
 
@@ -474,6 +477,9 @@ test.describe('two browsers', () => {
     const { first, second } = await diverge(connect, undefined, 'still working on it', { offline: true });
     await first.settle();
     await first.receives('shared.txt', 'still working on it');
+    await expect.poll(() => first.call('list')).toEqual(['shared.txt']);
+    await first.reload();
+    await expect.poll(() => first.call('list')).toEqual(['shared.txt']);
     await second.receives('shared.txt', 'still working on it');
   });
 
