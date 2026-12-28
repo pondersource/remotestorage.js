@@ -29,8 +29,5 @@ module.exports = {
   isWrite: request => ['PUT', 'DELETE'].includes(request.method()),
   rewrite: (url, { origin }) => origin + url.slice('https:/'.length),
 
-  known: {
-    'name with quotes, backslash and angle brackets': 'rs.js refuses a backslash, although it encodes every name before OneDrive sees it.',
-    'name with 180 characters': 'rs.js stores names in base64 and refuses more than 177 bytes, although OneDrive allows 255 characters.',
-  }
+  known: {}
 };

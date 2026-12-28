@@ -87,7 +87,5 @@ module.exports = {
     await device.context.setOffline(false);
   },
 
-  known: {
-    'name with quotes, backslash and angle brackets': 'src/document-ledger.ts refuses names with a backslash, and rs.js then retries forever.'
-  }
+  known: {}
 };

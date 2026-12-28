@@ -29,9 +29,6 @@ async function rootItems(origin) {
   return (await response.json()).items.map(item => new URL(item.id, origin).href);
 }
 
-const refusedName = 'The LWS part of rs.js refuses names with ?, #, \\ or a % that is not a valid escape. ' +
-  'The file stays on the device, and the only error is "Network request failed".';
-
 const backend = module.exports = {
   server: 'ebremer/lws-server at 97e8ace5 with our two patches, a real LWS server, without a login',
   unavailable,
@@ -83,10 +80,6 @@ const backend = module.exports = {
   isStorage: (url, { origin }) => url.startsWith(origin + '/'),
 
   known: {
-    'name with URL characters': refusedName,
-    'name with text that looks percent-encoded': refusedName,
-    'name with quotes, backslash and angle brackets': refusedName,
-    'folder with an awkward name': refusedName,
     'content type with parameters': 'This server reads JSON-LD as RDF and returns it as Turtle, so the original bytes and type are gone.'
   }
 };

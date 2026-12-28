@@ -22,9 +22,12 @@ export function unbase64url(value: string): Uint8Array {
   return bytes;
 }
 
+// OneDrive allows 255 characters. Leave room for the suffix of alternateName().
+const MAX_NAME = 247;
+
 export function encodeName(name: string): string {
   const encoded = 'rs-' + base64url(new TextEncoder().encode(name));
-  if (!name || name === '.' || name === '..' || (/[\/\\]/.test(name) || name.includes(String.fromCharCode(0))) || encoded.length > 240) {
+  if (!name || name === '.' || name === '..' || name.includes('/') || name.includes(String.fromCharCode(0)) || encoded.length > MAX_NAME) {
     throw new Error('Unsupported OneDrive storage name.');
   }
   return encoded;

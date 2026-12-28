@@ -13,6 +13,17 @@ type LWSCredentialProvider = (context: {
   storage: string; authorizationServer: string; metadata: any; interactive?: boolean;
 }) => Promise<{ token: string; type: string }>;
 
+/** Whether this path can be the end of a URL as it is. Other names only exist in the index. */
+function isURLPath(path: string): boolean {
+  if (/[?#\\]/.test(path)) { return false; }
+  return path.split('/').every(part => {
+    try {
+      const decoded = decodeURIComponent(part);
+      return decoded !== '.' && decoded !== '..' && !/[\\/]/.test(decoded);
+    } catch { return false; }
+  });
+}
+
 /** Experimental adapter for LWS, with an rs.js index for server-assigned names.
  * Identity credentials are obtained through an application-supplied provider;
  * Solid-OIDC access tokens must not be reused as LWS access tokens.
@@ -191,12 +202,10 @@ class LWS extends RemoteBase implements Remote {
   getFileURL(path: string): string {
     if (!this.href) { throw new Error('LWS is not connected.'); }
     const relative = path.replace(/^\//, '');
-    if (relative.split('/').some(part => {
-      const decoded = decodeURIComponent(part);
-      return decoded === '.' || decoded === '..' || /[\\/]/.test(decoded);
-    }) || /[?#\\]/.test(relative)) { throw new Error('Invalid LWS resource path.'); }
+    if (relative.split('/').some(part => part === '.' || part === '..')) { throw new Error('Invalid LWS resource path.'); }
     if (this.paths?.lookup('/' + relative)) { return this.paths.lookup('/' + relative); }
     if (!relative) { return this.href; }
+    if (!isURLPath(relative)) { return undefined; }
     if (!new URL(this.href).pathname.endsWith('/') || new URL(this.href).search) { return undefined; }
     const url = new URL(relative, this.href);
     if (!url.href.startsWith(this.href)) { throw new Error('LWS path escapes the storage root.'); }

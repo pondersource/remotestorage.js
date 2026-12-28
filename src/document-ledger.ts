@@ -17,7 +17,7 @@ export interface DocumentRevision {
 
 export function validateDocumentPath(path: string): void {
   if (typeof path !== 'string' || !path.startsWith('/') || path.includes('//') ||
-      path.split('/').some(part => part === '.' || part === '..') || path.includes('\\') || path.includes(String.fromCharCode(0))) {
+      path.split('/').some(part => part === '.' || part === '..') || path.includes(String.fromCharCode(0))) {
     throw new Error('Invalid document path.');
   }
 }
