@@ -228,6 +228,12 @@ export class Sync {
    */
   _finishedTasks: SyncTask[] = [];
 
+  /**
+   * Nodes that the FLUSH strategy removed from the cache while handling the
+   * current response, for the reads that are waiting for it.
+   */
+  private flushedNodes: RSNodes = {};
+
   /** Remote invalidations not yet covered by a request. @internal */
   private remoteChanges = new Set<string>();
   private writeLeases = new Set<WriteLease>();
@@ -514,7 +520,11 @@ export class Sync {
           if (err) {
             reject(err);
           } else {
-            this._sessionLocal.get(path).then(r => resolve(r));
+            // Without caching, the node is already gone from the cache.
+            const flushed = this.flushedNodes[path];
+            this._sessionLocal.get(path).then(r => {
+              resolve(r.statusCode === 404 && flushed ? this._sessionLocal.nodeResponse(flushed) : r);
+            }, reject);
           }
         }.bind(this));
 
@@ -774,10 +784,15 @@ export class Sync {
    */
   flush (nodes: RSNodes): RSNodes {
     for (const path in nodes) {
+      if (!nodes[path]) { this._sessionLocal.flushedRevisions.delete(path); }
       // Strategy is 'FLUSH' and no local changes exist
       if (this.rs.caching.checkPath(path) === 'FLUSH' &&
           nodes[path] && !nodes[path].local && !nodes[path].push) {
         log('[Sync] Flushing', path);
+        this.flushedNodes[path] = nodes[path];
+        if (isDocument(path) && nodes[path].common?.revision) {
+          this._sessionLocal.flushedRevisions.set(path, nodes[path].common.revision);
+        }
         nodes[path] = undefined; // Cause node to be flushed from cache
       }
     }
@@ -1567,6 +1582,7 @@ export class Sync {
   private async handleResponseLocked (path: string, action: SyncTask["action"], r: RemoteResponse, sentPush: SentPush | undefined, recovering: boolean): Promise<boolean> {
     // The session may have ended while this response waited for the queue.
     this.assertCurrentSession();
+    this.flushedNodes = {};
 
     const operationId = sentPush?.operation?.id;
     if (operationId) {
@@ -1738,6 +1754,7 @@ export class Sync {
         delete this._tasks[task.path];
       }
     }
+    this.flushedNodes = {};
 
     this.rs._emit('sync-req-done', {
       tasksRemaining: Object.keys(this._tasks).length
