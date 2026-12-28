@@ -7,6 +7,7 @@ import Types from './types';
 import SchemaNotFound from './schema-not-found-error';
 import EventHandling from './eventhandling';
 import config from './config';
+import { parseSharedAddress } from './shared-document';
 import { applyMixins, cleanPath, isFolder } from './util';
 
 function getModuleNameFromBase(path: string): string {
@@ -671,6 +672,40 @@ export class BaseClient {
     }
     // Standard remoteStorage backend: href is a plain base URL
     return this.storage.remote.href + cleanPath(this.makePath(path));
+  }
+
+  /**
+   * Get an address at which other people can read a public document, without
+   * logging in to your storage. They open it with
+   * {@link RemoteStorage.openShared}. The address stays the same when you
+   * store a new version of the document.
+   *
+   * Anyone who has the address can read the document.
+   *
+   * With a remoteStorage server, a document you just stored is uploaded by the
+   * next sync, so there may be nothing at the address for a moment.
+   *
+   * Rejects when the document isn't in the `/public` folder, or when the
+   * connected storage can't share documents. Use {@link
+   * RemoteStorage.canShare} to check that beforehand.
+   *
+   * @param path - Path relative to the module root.
+   *
+   * @example
+   * await publicClient.storeObject('game', 'games/42', game);
+   * const address = await publicClient.share('games/42');
+   */
+  async share (path: string): Promise<string> {
+    if (typeof path !== 'string') {
+      throw new Error('Argument \'path\' of baseClient.share must be a string');
+    }
+    this._assertDocumentPath(path);
+    if (!this.makePath(path).startsWith('/public/')) {
+      throw new Error('Only documents in the /public folder can be shared.');
+    }
+    const { ok, reason } = this.storage.canShare();
+    if (!ok) { throw new Error(reason); }
+    return parseSharedAddress(await this.getItemURL(path)).href;
   }
 
   /**

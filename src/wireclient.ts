@@ -132,6 +132,7 @@ class WireClient extends RemoteBase implements Remote {
    */
   href: string;
 
+  readonly sharesPublicDocuments = true;
   supportsRevs: boolean;
   get supportsAtomicCreate(): boolean { return this.supportsRevs === true; }
   getStorageIdentity(): string { return JSON.stringify([this.userAddress || '', this.href || '', this.storageApi || '']); }
