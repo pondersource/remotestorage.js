@@ -7,6 +7,7 @@
 
 import log from "./log";
 import config from "./config";
+import { globalContext } from "./util";
 
 
 /**
@@ -26,9 +27,9 @@ export function retryAfterMs(xhr: XMLHttpRequest): number {
 
 export let isArrayBufferView: { (arg0: unknown): any; (object: any): boolean; (object: any): boolean };
 
-if (typeof ((global || window as any).ArrayBufferView) === 'function') {
+if (typeof ((globalContext as any).ArrayBufferView) === 'function') {
   isArrayBufferView = function (object) {
-    return object && (object instanceof (global || window as any).ArrayBufferView);
+    return object && (object instanceof (globalContext as any).ArrayBufferView);
   };
 } else {
   const arrayBufferViews = [

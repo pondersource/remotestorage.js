@@ -4,6 +4,7 @@ import {
   applyMixins,
   isFolder,
   cleanPath,
+  setOwn,
   shouldBeTreatedAsBinary,
   stripLegacyCharsetBinary,
   getJSONFromLocalStorage,

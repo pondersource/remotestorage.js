@@ -2,6 +2,7 @@ import 'mocha';
 import { expect } from 'chai';
 import fetchMock from 'fetch-mock';
 
+import InMemoryStorage from '../../build/inmemorystorage.js';
 import { RemoteStorage } from '../../build/remotestorage.js';
 import { Sync } from '../../build/sync.js';
 import FakeAccess from '../helpers/fake-access.mjs';
@@ -152,6 +153,32 @@ describe("CachingLayer", function() {
     });
   });
 
+  describe("folder listings with item names of Object.prototype properties", function() {
+    it("lists local items named __proto__ and constructor", async function() {
+      await this.rs.local.put('/bar/__proto__', 'one', 'text/plain');
+      await this.rs.local.put('/bar/constructor', 'two', 'text/plain');
+      await this.rs.local.put('/bar/baz/__proto__', 'three', 'text/plain');
+
+      const res = await this.rs.local.get('/bar/', false);
+      expect(res.statusCode).to.equal(200);
+      expect(Object.keys(res.body).sort()).to.deep.equal(['__proto__', 'baz/', 'constructor']);
+      expect(res.body).to.have.own.property('__proto__', true);
+      expect(res.body).to.have.own.property('constructor', true);
+
+      const subRes = await this.rs.local.get('/bar/baz/', false);
+      expect(Object.keys(subRes.body)).to.deep.equal(['__proto__']);
+    });
+
+    it("lists a local item named hasOwnProperty", async function() {
+      await this.rs.local.put('/qux/hasOwnProperty', 'one', 'text/plain');
+      await this.rs.local.put('/qux/baz', 'two', 'text/plain');
+
+      const res = await this.rs.local.get('/qux/', false);
+      expect(res.statusCode).to.equal(200);
+      expect(Object.keys(res.body).sort()).to.deep.equal(['baz', 'hasOwnProperty']);
+    });
+  });
+
   describe("#delete", function() {
     describe("when connected", function() {
       beforeEach(async function() {
@@ -193,6 +220,12 @@ describe("CachingLayer", function() {
         });
 
         await this.rs.local.delete('/foo/one', this.rs.remote.connected);
+        // Sync marks the push. Run its task directly, since the scheduled one
+        // waits behind the folder sync started by caching.enable(), and
+        // register it so the scheduler does not start a second one.
+        const sync = this.rs.sync;
+        sync._running['/foo/one'] = sync.doTask('/foo/one');
+        await sync._running['/foo/one'];
       });
 
       it("marks the node for deletion", async function() {
@@ -280,6 +313,60 @@ describe("CachingLayer", function() {
           newContentType: "text/plain"
         }
       ]);
+    });
+  });
+
+  describe("#withLocalUpdate", function() {
+    // Collect what the runtime reports as unhandled rejections, giving it a
+    // couple of turns to report a rejected promise nobody observed.
+    async function unhandledRejections(run) {
+      const reasons = [];
+      const onUnhandled = (reason) => { reasons.push(reason); };
+      process.on("unhandledRejection", onUnhandled);
+      try {
+        run();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+      }
+      return reasons;
+    }
+
+    it("reports an unobserved rejection of a direct caller", async function() {
+      const local = new InMemoryStorage();
+      const error = new Error("update failed");
+
+      const reasons = await unhandledRejections(() => {
+        local.withLocalUpdate(() => Promise.reject(error));
+      });
+
+      expect(reasons).to.include(error);
+    });
+
+    it("reports an unobserved rejection of flush()", async function() {
+      const local = new InMemoryStorage();
+
+      // An uncached folder has no node to list its items from.
+      const reasons = await unhandledRejections(() => {
+        local.flush("/uncached/");
+      });
+
+      expect(reasons).to.not.be.empty;
+      expect(reasons[0]).to.be.an.instanceof(TypeError);
+    });
+
+    it("rejects an observed caller and still runs later updates", async function() {
+      const local = new InMemoryStorage();
+      const error = new Error("update failed");
+
+      const failed = local.withLocalUpdate(() => Promise.reject(error));
+      const next = local.withLocalUpdate(() => Promise.resolve("next"));
+
+      let caught;
+      try { await failed; } catch (e) { caught = e; }
+      expect(caught).to.equal(error);
+      expect(await next).to.equal("next");
     });
   });
 });

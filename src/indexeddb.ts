@@ -271,7 +271,11 @@ class IndexedDB extends CachingLayer {
           }
         }
       } catch (error) {
-        abort(error);
+        log('[IndexedDB] Error while writing', nodes, error);
+        failed = true;
+        failure = error;
+        // If the transaction can't be aborted, no terminal event may follow.
+        try { transaction.abort(); } catch { finish(false, error); }
       }
     });
   }

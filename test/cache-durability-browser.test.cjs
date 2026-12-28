@@ -12,7 +12,7 @@ before(async () => {
   directory = await mkdtemp(path.join(tmpdir(), 'rs-cache-durability-'));
   const source = name => JSON.stringify(path.resolve(__dirname, '../src/' + name));
   const entry = path.join(directory, 'entry.js');
-  await writeFile(entry, `module.exports={IndexedDB:require(${source('indexeddb.ts')}),transaction:require(${source('cache-transaction.ts')}).withCacheTransaction};`);
+  await writeFile(entry, `module.exports={IndexedDB:require(${source('indexeddb.ts')}),transaction:(cache,work)=>cache.withLocalUpdate(work)};`);
   await new Promise((resolve, reject) => {
     const compiler = webpack({
       mode: 'development', devtool: false, entry,
