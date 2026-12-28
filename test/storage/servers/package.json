@@ -1,0 +1,9 @@
+{
+  "name": "remotestorage-storage-test-servers",
+  "private": true,
+  "description": "Storage servers used by the browser tests in test/storage. Kept apart from the library's own dependencies.",
+  "dependencies": {
+    "@solid/community-server": "7.3.1",
+    "armadietto": "0.6.7"
+  }
+}

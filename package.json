@@ -14,6 +14,9 @@
   "scripts": {
     "test": "tsc && bash scripts/test-all.sh",
     "test:mocha": "mocha 'test/unit/**/*.test.mjs'",
+    "test:storage": "npm run test:storage:build && playwright test --config playwright.storage.config.cjs",
+    "test:storage:build": "webpack --mode=development --env all --output-path test/storage/.build",
+    "test:storage:servers": "npm ci --prefix test/storage/servers --ignore-scripts",
     "test:watch": "mocha 'test/unit/**/*.test.mjs' --watch --reporter dot",
     "lint": "eslint src/",
     "lint:quiet": "eslint --quiet src/",

@@ -14,3 +14,5 @@ docs/.vitepress/dist/
 skills-lock.json
 examples/solid/test-results/
 examples/solid/playwright-report/
+test/storage/.build/
+test/storage/.results/
