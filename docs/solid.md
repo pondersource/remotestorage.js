@@ -186,7 +186,9 @@ read directly from the pod and do not create notification subscriptions.
   conflict handling. Creation uses `If-None-Match: *` on the PUT itself.
 - Binary files remain binary. JSON and other text formats are returned as
   text for the usual data-module processing. `getItemURL()` returns the pod
-  resource URL; it does not change the resource's access permissions.
+  resource URL. For documents under `/public/` it also makes the document
+  readable by everyone, as does `share()`; see
+  [Sharing data with others](./getting-started/share-public-data).
 - remoteStorage scope claims do not configure Solid access-control policies.
   Permissions depend on the provider, the user's grants, and pod policies.
 - The connect widget needs its own Solid integration. See

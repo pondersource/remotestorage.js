@@ -32,6 +32,7 @@ function httpURL (value: string): URL {
  */
 export class Solid extends RemoteBase implements Remote {
   readonly supportsAtomicCreate = true;
+  readonly sharesPublicDocuments = true;
   getStorageIdentity(): string { return JSON.stringify([this.userAddress || '', this.selectedPodURL || '']); }
   readonly folderETagsAreRecursive = false;
   readonly minRefreshInterval = 60000;

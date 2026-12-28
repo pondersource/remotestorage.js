@@ -24,9 +24,11 @@ import DiscoverModule from './discover';
 import SyncError from './sync-error';
 import UnauthorizedError from './unauthorized-error';
 import Features from './features';
+import SharedDocument from './shared-document';
 import { Remote, noRefreshSettings } from "./remote";
 
 import type { AuthorizeOptions } from './authorize';
+import type { SharedDocumentOptions } from './shared-document';
 import type { StorageInfo } from './interfaces/storage_info';
 import type { Sync } from './sync';
 import type LWS from './lws';
@@ -91,6 +93,16 @@ interface StoredScopeSettings {
   backend?: 'remotestorage' | 'dropbox' | 'googledrive' | 'solid' | 'lws' | 'onedrive' | 'nextgraph' | 'atomic';
   scope?: string;
 }
+
+/** Why the connected storage can't share documents, see `canShare` */
+const CANNOT_SHARE: { [backend: string]: string } = {
+  dropbox: 'Reading Dropbox links from other apps has not been verified yet.',
+  googledrive: 'Reading Google Drive links from other apps has not been verified yet.',
+  onedrive: 'Documents stored in OneDrive stay private.',
+  lws: 'Sharing is not supported for LWS storage yet.',
+  nextgraph: 'Documents stored in NextGraph stay private.',
+  atomic: 'Documents stored in Atomic stay private.'
+};
 
 interface ScopeChangeEvent {
   authorizedScope: string;
@@ -633,6 +645,39 @@ export class RemoteStorage {
   static Discover = DiscoverModule;
   static DiscoveryError = DiscoverModule.DiscoveryError;
   static util = util;
+
+  /**
+   * Open a document that someone else shared, using the address they got from
+   * {@link BaseClient.share}. This needs no connected storage and no login.
+   *
+   * @param address - The https address of the document
+   *
+   * @example
+   * const shared = RemoteStorage.openShared(address);
+   * const file = await shared.get();
+   * const stop = shared.onChange(newFile => console.log(newFile?.data));
+   */
+  static openShared (address: string, options?: SharedDocumentOptions): SharedDocument {
+    return new SharedDocument(address, options);
+  }
+
+  /**
+   * Whether documents in the connected storage can be shared with other people
+   * using {@link BaseClient.share}. If not, `reason` says why.
+   *
+   * @example
+   * remoteStorage.canShare();
+   * // { ok: false, reason: 'Documents stored in OneDrive stay private.' }
+   */
+  canShare (): { ok: boolean; reason?: string } {
+    if (!this.remote?.connected) {
+      return { ok: false, reason: 'No storage is connected.' };
+    }
+    if (!this.remote.sharesPublicDocuments) {
+      return { ok: false, reason: CANNOT_SHARE[this.backend] || 'The connected storage cannot share documents.' };
+    }
+    return { ok: true };
+  }
 
   /**
    * Load all modules passed as arguments

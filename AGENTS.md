@@ -1,7 +1,15 @@
 # Scope
 
-- This file applies to the entire repository: `remotestorage/remotestorage.js`.
+- This file applies to the entire repository: `pondersource/remotestorage.js`, the Ponder Source fork of `remotestorage/remotestorage.js`.
 - Follow these instructions for all code changes, scripts, and tests.
+- Upstream has its own `AGENTS.md` and `CONTRIBUTING.md`, and those do not apply here. When you merge from upstream, keep our rules in both files.
+
+# Working in This Fork
+
+- You may work autonomously: run commands, commit, push branches, and open pull requests in this fork without asking first.
+- Never open a pull request on the upstream repository. GitHub often suggests upstream as the base of a fork's pull request, so always name `pondersource/remotestorage.js` as the base yourself.
+- Our work is on the `distribution` branch, not on the default branch `master`. Start each branch from the latest `distribution` and open the pull request against it.
+- Before you open a pull request, run the tests and lint tasks that cover your change, and say in the pull request which ones you ran.
 
 # Build, Lint, Test
 
@@ -160,11 +168,12 @@
 # Contributing
 
 - Read `docs/contributing/` for detailed guidelines.
+- Read `CONTRIBUTING.md` for what belongs in this fork and what belongs upstream.
 - Follow GitHub Flow: small PRs, clear descriptions, passing CI.
 
 # Contact and Help
 
-- Issues: https://github.com/remotestorage/remotestorage.js/issues
+- Upstream issues: https://github.com/remotestorage/remotestorage.js/issues
 - Docs: https://remotestorage.io/rs.js/docs/
 - Community: https://community.remotestorage.io/
 - remoteStorage protocol specification: https://datatracker.ietf.org/doc/draft-dejong-remotestorage/
@@ -173,16 +182,8 @@
 
 - Prefer small, targeted changes respecting existing structure.
 - Do not add license headers unless requested.
-- Do not commit unless explicitly asked; use local validation.
 - Reference files with full paths when communicating changes.
 
 # Assistant Config
 
-- Config file: `opencode.config.json` at repo root.
-- Approvals: `on_request` — assistant asks before sensitive actions.
-- Sandbox: `workspace_write` filesystem; `restricted` network.
-- Prompts: require an explicit user approval for `shell` commands unless the command is in the shell allowlist below.
-- Allowlist (shell): npm scripts `dev`, `build:dev`, `build:js`, `test`, `test:mocha`, `test:watch`, `lint`, `lint:quiet`, `lint:specs`, `lint:specs:quiet`, `format`; command `npm install`.
-- Behavior: Allowlisted shell commands bypass the extra approval prompt; all other shell commands require explicit user permission before tool use.
-- RESTRICTIONS: For ANY shell command not in the allowlist (including `git`, `gh`, `ls`, `rm`, etc.), you MUST explicitly ask the user for permission in the chat BEFORE using the tool.
-- GIT/GH POLICY: NEVER run `git commit`, `git push`, or `gh` commands without a direct, explicit request from the user.
+- `opencode.config.json` comes from upstream and only configures OpenCode. Its approval settings and command allowlist are not rules for other agents; see "Working in This Fork".
