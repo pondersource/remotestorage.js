@@ -48,7 +48,6 @@ module.exports = {
     'both edit, one of them offline: the app can choose a version': forked,
     'both edit, one of them offline: storing a merged version is enough': forked,
     'one deletes offline while the other edits: the edit is not lost silently': forked,
-    'name with quotes, backslash and angle brackets': 'The NextGraph backend refuses a backslash in a name, and rs.js reports that as a network error and keeps retrying.',
-    'disconnect clears this browser and connecting again brings the data back': 'Disconnecting forgets which folders to cache, so without a page reload nothing is downloaded after connecting again.'
+    'name with quotes, backslash and angle brackets': 'The NextGraph backend refuses a backslash in a name, and rs.js reports that as a network error and keeps retrying.'
   }
 };

@@ -104,8 +104,6 @@ module.exports = {
     'the storage answers 500 to an upload': parkedCreate,
     'the storage answers 503 to an upload': parkedCreate,
     'reload in the middle of an upload': twoHeads,
-    'the storage answers 503 to an edit': twoHeads,
-    'disconnect clears this browser and connecting again brings the data back':
-      'Without a page load in between, rs.js does not start fetching the cached folders again (caching.resetActivationHandler).'
+    'the storage answers 503 to an edit': twoHeads
   }
 };
