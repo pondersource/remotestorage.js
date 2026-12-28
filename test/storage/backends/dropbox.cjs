@@ -48,8 +48,6 @@ module.exports = {
 
   known: {
     ...sharedBugsExcept('name with a JavaScript object property'),
-    'a folder is gone with its last file, and comes back with a new one': 'Dropbox keeps empty folders, and rs.js neither removes nor hides them.',
-    'ten folders deep, and gone after deleting the only file': 'Dropbox keeps empty folders, and rs.js neither removes nor hides them.',
     'content type with parameters': noType,
     'plain text keeps its type, also when it contains JSON': noType,
     'names that differ only in capitals': 'To Dropbox, Readme.txt and readme.txt are the same file.',

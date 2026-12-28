@@ -142,6 +142,7 @@ class FileIdCache {
 **/
 class GoogleDrive extends RemoteBase implements Remote {
   readonly supportsAtomicCreate = false;
+  readonly keepsEmptyFolders = true;
   getStorageIdentity(): string { return JSON.stringify([this.userAddress || '', this.clientId || '', PATH_PREFIX]); }
   clientId: string;
   token: string;
