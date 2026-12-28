@@ -210,7 +210,8 @@ Use a disposable account and the application's final callback route. Verify:
 1. Login, returning to the application, and selecting one of the advertised pods.
 2. Reloading the page and restoring the same Pod; disconnecting before changing Pods.
 3. Storing and retrieving JSON and a binary file with identical bytes.
-4. Listing folders, including empty folders and filenames with spaces.
+4. Listing folders and filenames with spaces. Solid keeps a container after its last
+   file is deleted. rs.js leaves those out of listings from the cache.
 5. Editing the same file from two clients and observing a conflict rather than
    silently overwriting a newer version; also exercise a stale deletion.
 6. Disconnecting, reconnecting, and handling denied access or a failed login.

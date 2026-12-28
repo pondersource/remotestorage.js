@@ -90,6 +90,12 @@ describe('Solid backend', () => {
     expect(solid.getStorageIdentity()).not.to.equal(original);
   });
 
+  it('addresses a name with an apostrophe the way Solid servers do', async () => {
+    fetchStub.resolves(response('', 201));
+    await solid.put("/it's/100%27 d'été.txt", 'text', 'text/plain');
+    expect(fetchStub.firstCall.args[0]).to.equal(POD + "it's/100%2527%20d'%C3%A9t%C3%A9.txt");
+  });
+
   it('shares only public-scope files, with failure visible to the caller', async () => {
     const share = sinon.stub(solid, 'setPublicAccess').resolves({ read: true });
     expect(await solid.getItemURL('/private/a')).to.equal(POD + 'private/a');

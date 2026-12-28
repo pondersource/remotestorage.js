@@ -1,6 +1,7 @@
 import type { QueuedRequestResponse } from './interfaces/queued_request_response';
 import type { RemoteResponse } from './remote';
 import log from './log';
+import { isFolder } from './util';
 
 function shareFirst(path: string): boolean {
   return ( ['dropbox', 'googledrive', 'solid'].includes(this.backend) &&
@@ -27,7 +28,10 @@ const SyncedGetPutDelete = {
       } else if (typeof maxAge !== 'number' && maxAge !== false) {
         return Promise.reject(`Argument 'maxAge' must be 'false' or a number`);
       }
-      return this.local.get(path, maxAge, this.sync.queueGetRequest.bind(this.sync));
+      const result = this.local.get(path, maxAge, this.sync.queueGetRequest.bind(this.sync));
+      if (!isFolder(path) || !this.remote?.keepsEmptyFolders) { return result; }
+      return result.then(async response => response.statusCode !== 200 ? response :
+        { ...response, body: await this.local.withoutEmptyFolders(path, response.body) });
     }
   },
 

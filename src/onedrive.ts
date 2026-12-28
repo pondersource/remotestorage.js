@@ -29,6 +29,7 @@ const isOther = (item: DriveItem, name: string): boolean => !!item.name && item.
  */
 class OneDrive extends RemoteBase implements Remote {
   readonly supportsAtomicCreate = true;
+  readonly keepsEmptyFolders = true;
   getStorageIdentity(): string { return JSON.stringify([this.userAddress || '', this.clientId || '', this.root || '', this.account?.homeAccountId || '']); }
   folderETagsAreRecursive = false;
   clientId: string;

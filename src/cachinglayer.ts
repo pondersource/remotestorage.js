@@ -257,6 +257,27 @@ abstract class CachingLayer {
     }
   }
 
+  /**
+   * Leave out the subfolders that hold no documents, however deep. A folder
+   * that was not fetched yet, or has changes to fetch, stays in the listing.
+   * @internal
+   */
+  async withoutEmptyFolders (path: string, itemsMap: RSItem['itemsMap']): Promise<RSItem['itemsMap']> {
+    const folders = Object.keys(itemsMap).filter(name => isFolder(name) && itemsMap[name]);
+    const nodes = await this.getNodes(folders.map(name => path + name));
+    const empty = new Set<string>();
+    for (const name of folders) {
+      const node = nodes[path + name];
+      const items = node?.common?.timestamp && !node.remote && getLatest(node)?.itemsMap;
+      if (!items) { continue; }
+      const present = Object.fromEntries(Object.entries(items).filter(([, value]) => value));
+      if (Object.keys(present).every(isFolder) &&
+          Object.keys(await this.withoutEmptyFolders(path + name, present)).length === 0) { empty.add(name); }
+    }
+    // Not a spread, which would lose an item named __proto__.
+    return Object.fromEntries(Object.entries(itemsMap).filter(([name]) => !empty.has(name)));
+  }
+
   async put (path: string, body: string | ArrayBuffer | ArrayBufferView, contentType: string): Promise<QueuedRequestResponse> {
     const paths = pathsFromRoot(path);
 

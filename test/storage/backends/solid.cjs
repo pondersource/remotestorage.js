@@ -110,10 +110,8 @@ module.exports = {
 
   known: {
     ...stillBroken,
-    'name with quotes, backslash and angle brackets': 'rs.js sends an apostrophe as %27. The server ' +
-      'expects a plain apostrophe in the address that the login proof is for, and answers 401.',
     'content type with parameters': 'Community Solid Server 7.3.1 drops the quotes around parameter values.',
-    'ten folders deep, and gone after deleting the only file': 'rs.js leaves the empty folders on the pod. ' +
-      'It also watches at most 8 paths, so a deletion this deep takes a minute to arrive.'
+    'ten folders deep, and gone after deleting the only file': 'rs.js watches at most ' +
+      '8 paths on a pod, so a deletion this deep takes a minute to arrive.'
   }
 };
