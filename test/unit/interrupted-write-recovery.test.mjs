@@ -99,6 +99,19 @@ describe('interrupted write candidate lifecycle', function() {
     expect(conflicts[0]).to.include({ newValue: 'theirs' }); expect(node.common.body).to.equal('theirs');
   });
 
+  it('lists a document again that another client edited while this one deleted it', async function() {
+    const { rs, operation } = fixture();
+    const folders = {
+      '/notes/': { path: '/notes/', common: { itemsMap: { a: true } }, local: { itemsMap: { a: false } } },
+      '/': { path: '/', common: { itemsMap: { 'notes/': true } }, local: { itemsMap: { 'notes/': false } } }
+    };
+    await rs.local.setNodes(folders);
+    await recover(rs, { path, common: {}, local: { body: false }, push: { body: false, operation: operation() } },
+      { statusCode: 200, body: 'theirs', contentType: type, revision: 'r2' });
+    const nodes = await rs.local.getNodes(['/notes/', '/']);
+    for (const folder of ['/notes/', '/']) { expect(nodes[folder]).to.deep.equal({ path: folder, common: folders[folder].common }); }
+  });
+
   it('releases a conflict that an earlier version held back', async function() {
     const { rs, operation } = fixture();
     const held = { ...operation(), state: 'conflict', observed: { body: 'theirs', contentType: type, revision: 'r2' } };

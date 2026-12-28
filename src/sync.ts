@@ -391,6 +391,7 @@ export class Sync {
         delete node.push; delete node.remote;
         if (choice === 'remote' && observed.body === false) { nodes[path] = undefined; }
         await this._sessionLocal.setNodes(nodes);
+        await this.updateParentListings(path, nodes[path]);
         this.reportedWrites.delete(operationId);
       });
     } finally { if (lease) { lease.release(); this.writeLeases.delete(lease); } }
@@ -449,7 +450,10 @@ export class Sync {
         throw this.reportInterruptedWrite(node);
       }
     }
+    const recovered = nodes[path];
     await this._sessionLocal.setNodes(this.flush(nodes));
+    // A deleted document can be back now.
+    await this.updateParentListings(path, recovered);
   }
 
   /** Queue a targeted revalidation, including when a request is in flight. @internal */
