@@ -234,6 +234,12 @@ export interface Remote {
   /** Whether a folder validator covers every descendant. Defaults to true. @internal */
   folderETagsAreRecursive?: boolean;
 
+  /**
+   * Whether other people can read documents under `/public/` at the address
+   * from `getItemURL`, from a script and without logging in. @internal
+   */
+  readonly sharesPublicDocuments?: boolean;
+
   /** Lower bound for routine recovery polling; explicit reads/writes are unaffected. @internal */
   minRefreshInterval?: number;
 

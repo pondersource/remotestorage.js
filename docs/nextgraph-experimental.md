@@ -134,3 +134,8 @@ the native SDK's newer runtime requirements. In particular, the pinned ORM uses
 `Set.union`; browsers without it receive a Nextgraph connection error with
 upgrade/other-provider guidance. No global Set polyfill is installed. SDK startup
 errors are confined to the connection attempt.
+
+## Data for other apps
+
+See [Native data](./native-data.md) for storing records that other NextGraph apps can
+read, next to the documents of remoteStorage.js.

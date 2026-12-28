@@ -252,3 +252,8 @@ claiming live Microsoft or wallet/broker acceptance.
 Document reloads and interrupted uploads use the shared
 [interrupted-write recovery](./interrupted-writes.md) ownership and review API.
 The loopback and independent-provider browser gates include these cases.
+
+## Linked data for other apps
+
+See [Native data](./native-data.md) for storing records that other LWS apps can
+read, next to the documents of remoteStorage.js.

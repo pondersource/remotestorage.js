@@ -47,3 +47,8 @@ instead of silently replacing either version, unless both hold the same
 contents, for example because an upload and its retry both arrived. History is retained and reads
 can become expensive for large libraries. This experimental provider does not
 yet support public links.
+
+## Data for other apps
+
+See [Native data](./native-data.md) for storing records that other Atomic apps can
+read, next to the documents of remoteStorage.js.

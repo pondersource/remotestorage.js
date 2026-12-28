@@ -1,6 +1,7 @@
 import { atomicClient, atomicDrive, atomicOrigin, AtomicGrantPending, type AtomicConnection, type AtomicSDK } from './atomic-client';
 import { documentHeads, documentRevision, equalHeads, folderListing, validateDocumentPath, type DocumentRevision } from './document-ledger';
 import { decodeRecord, encodeRecord, type OneDriveRecord } from './onedrive-format';
+import type { NativeAtomic } from './native-connection';
 import { RemoteBase, type Remote, type RemoteResponse, type RemoteSettings } from './remote';
 import type RemoteStorage from './remotestorage';
 
@@ -72,6 +73,12 @@ class Atomic extends RemoteBase implements Remote {
       this.userAddress = undefined;
       this.connected = false;
     }
+  }
+
+  /** Access to resources of the selected drive, for data modules that use Atomic's own data types. */
+  async getNativeConnection(): Promise<NativeAtomic> {
+    if (!this.connected || !this.client) { throw new Error('Atomic is not connected.'); }
+    return this.client.native;
   }
 
   /** Return the approval link without exposing the app-owned private key. */
