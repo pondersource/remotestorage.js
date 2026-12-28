@@ -36,6 +36,8 @@ export class Solid extends RemoteBase implements Remote {
   getStorageIdentity(): string { return JSON.stringify([this.userAddress || '', this.selectedPodURL || '']); }
   readonly folderETagsAreRecursive = false;
   readonly keepsEmptyFolders = true;
+  // Community Solid Server empties a file on disk before the new contents arrive.
+  readonly keepsPartialUploads = true;
   readonly minRefreshInterval = 60000;
   authURL: string | null = null;
   podURLs: string[] | null = null;
@@ -341,6 +343,12 @@ export class Solid extends RemoteBase implements Remote {
     if (path.endsWith('/')) { throw new Error('Do not PUT Solid containers.'); }
     const headers = this.conditions(options);
     headers.set('Content-Type', contentType);
+    // Community Solid Server ignores If-Match when the file is gone, and would
+    // create it again. A deletion right after this check can still be missed.
+    if (options.ifMatch) {
+      const { status } = await this.request(this.getFileURL(path), { method: 'HEAD' });
+      if (status === 404 || status === 410) { return { statusCode: 412 }; }
+    }
     const response = await this.request(this.getFileURL(path), { method: 'PUT', headers, body: body as BodyInit });
     const result = this.result(response);
     // Solid servers may return 204 or 205 on updates. BaseClient's write API

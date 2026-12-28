@@ -203,8 +203,9 @@ describe('Solid backend', () => {
       fetchStub.resolves(response(null, 201, { ETag: '"new"' }));
       const body = new Uint8Array([255, 0]);
       const result = await solid.put('/file', body, 'image/png', { ifMatch: 'old' });
-      expect(fetchStub.callCount).to.equal(1);
-      const [url, init] = fetchStub.firstCall.args;
+      expect(fetchStub.callCount).to.equal(2);
+      expect(fetchStub.firstCall.args[1].method).to.equal('HEAD');
+      const [url, init] = fetchStub.secondCall.args;
       expect(url).to.equal(POD + 'file');
       expect(init.method).to.equal('PUT');
       expect(init.body).to.equal(body);
@@ -224,6 +225,12 @@ describe('Solid backend', () => {
     it('returns a stale PUT conflict without retrying unconditionally', async () => {
       fetchStub.resolves(response(null, 412, { ETag: '"other-writer"' }));
       expect((await solid.put('/file', 'new', 'text/plain', { ifMatch: 'old' })).statusCode).to.equal(412);
+      expect(fetchStub.callCount).to.equal(2);
+    });
+
+    it('does not create a deleted file again with an update', async () => {
+      fetchStub.resolves(response(null, 404));
+      expect((await solid.put('/file', 'new', 'text/plain', { ifMatch: 'old' })).statusCode).to.equal(412);
       expect(fetchStub.callCount).to.equal(1);
     });
 
@@ -231,7 +238,8 @@ describe('Solid backend', () => {
       fetchStub.resolves(response(null, 204));
       const result = await solid.put('/file', 'new', 'text/plain', { ifMatch: 'old' });
       expect(result.revision).to.equal(undefined);
-      expect(fetchStub.callCount).to.equal(1);
+      expect(fetchStub.callCount).to.equal(2);
+      expect(fetchStub.secondCall.args[1].method).to.equal('PUT');
     });
 
     it('sends If-Match on DELETE and preserves a conflict', async () => {

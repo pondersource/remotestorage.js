@@ -21,6 +21,10 @@ describe('Solid conditional HTTP operations', () => {
         }
         return;
       }
+      if (request.method === 'HEAD') {
+        response.writeHead(bytes ? 200 : 404, bytes ? { ETag: tag } : {}).end();
+        return;
+      }
       if (request.headers['if-match'] && request.headers['if-match'] !== tag ||
           request.headers['if-none-match'] === '*') {
         response.writeHead(412, { ETag: tag }).end();

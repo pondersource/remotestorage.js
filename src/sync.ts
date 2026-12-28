@@ -147,6 +147,11 @@ function isLocallyVisible (node: RSNode): boolean {
     latest.body !== undefined && latest.body !== false;
 }
 
+function isJSON (body: unknown): boolean {
+  if (typeof body !== 'string') { return false; }
+  try { JSON.parse(body); return true; } catch { return false; }
+}
+
 function hasListing (node: RSNode): boolean {
   return !!(node.local?.itemsMap || node.common?.itemsMap);
 }
@@ -301,6 +306,15 @@ export class Sync {
       (/^text\/[^;]+$/i.test(push.contentType || '') && equalContentTypes(push.contentType + ';charset=utf-8', observed.contentType));
   }
 
+  /**
+   * Whether this is what a cut-off upload left behind. Only JSON shows that:
+   * a text can really have become empty or shorter.
+   */
+  private isPartialUpload(observed: RSItem): boolean {
+    return !!this.rs.remote?.keepsPartialUploads && typeof observed.body === 'string' &&
+      /^application\/(.*\+)?json\s*(;|$)/i.test(observed.contentType || '') && !isJSON(observed.body);
+  }
+
   /** Recheck an interrupted operation without blindly replaying its mutation.
    * Exact candidate readback confirms it; an unchanged base permits only a
    * conditional retry. Other versions remain retained for explicit resolution.
@@ -418,7 +432,8 @@ export class Sync {
       const sameKnownRevision = !!base.revision && base.revision === observed.revision;
       const sameUnversionedBase = !base.revision && this.sameRepresentation(base, observed);
       const stillAbsent = !base.revision && (base.body === undefined || base.body === false) && observed.body === false;
-      const unchanged = sameKnownRevision || sameUnversionedBase || stillAbsent;
+      const partial = this.isPartialUpload(observed);
+      const unchanged = sameKnownRevision || sameUnversionedBase || stillAbsent || partial;
       if (unchanged && observed.body === false && this.rs.remote.supportsAtomicCreate !== true &&
           !operation.failed && this.now() - (push.timestamp || 0) < config.requestTimeout) {
         // Here a second create could end up beside the first one. The page that
@@ -430,7 +445,7 @@ export class Sync {
           (this.rs.remote as typeof this.rs.remote & { supportsRevs?: boolean }).supportsRevs !== false && this.rs.access.checkPathPermission(path, 'rw')) {
         // The operation's captured base is still current. A subsequent task
         // creates a fresh operation guarded by this reviewed validator (or *).
-        node.common = observed.body === false ? {} : observed;
+        node.common = observed.body === false ? {} : partial ? { ...base, revision: observed.revision } : observed;
         if (!node.local) { node.local = deepClone(push); delete (node.local as RSNode['push']).operation; }
         delete node.push; delete node.remote;
         this.reportedWrites.delete(operationId);
@@ -1379,6 +1394,14 @@ export class Sync {
     } else {
       node.remote.body = bodyOrItemsMap;
       node.remote.contentType = contentType;
+    }
+
+    if (isDocument(path) && this.isPartialUpload(node.remote) && isJSON(node.common.body)) {
+      // Keep the last complete version. With the new revision, the next edit
+      // here replaces the damaged document, and nothing downloads it again.
+      if (!node.push) { node.common.revision = revision; }
+      delete node.remote;
+      return { toBeSaved: nodes, missingChildren };
     }
 
     // Only this browser's own upload can lose here. Others simply get an update.

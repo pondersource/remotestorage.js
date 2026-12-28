@@ -99,6 +99,42 @@ describe('interrupted write candidate lifecycle', function() {
     expect(conflicts[0]).to.include({ newValue: 'theirs' }); expect(node.common.body).to.equal('theirs');
   });
 
+  describe('on a storage that keeps partial uploads', function() {
+    const json = 'application/json', base = { body: '{"v":1}', contentType: json, revision: 'base-revision' };
+    const damaged = { statusCode: 200, contentType: json, revision: 'r2' };
+
+    for (const body of ['', '{"v":']) {
+      it('uploads again after its own upload left ' + JSON.stringify(body), async function() {
+        const { rs, operation } = fixture(); rs.remote.keepsPartialUploads = true;
+        const mine = { body: '{"v":2}', contentType: json };
+        const { node, conflicts } = await recover(rs, { path, common: deepClone(base), local: { ...mine },
+          push: { ...mine, operation: operation('current', base) } }, { ...damaged, body });
+        expect(conflicts).to.deep.equal([]);
+        expect(node.push).to.equal(undefined); expect(node.local.body).to.equal('{"v":2}');
+        expect(node.common).to.include({ body: '{"v":1}', revision: 'r2' });
+      });
+    }
+
+    it('keeps the last complete version on another device', async function() {
+      const { rs } = fixture(), changes = []; rs.remote.keepsPartialUploads = true;
+      rs.local.emitChange = change => changes.push(change);
+      await rs.local.setNodes({ [path]: { path, common: deepClone(base) } });
+      await rs.sync.handleResponse(path, 'get', { ...damaged, body: '' });
+      const node = (await rs.local.getNodes([path]))[path];
+      expect(node.common).to.include({ body: '{"v":1}', revision: 'r2' }); expect(node.remote).to.equal(undefined);
+      expect(changes).to.deep.equal([]);
+      await rs.sync.handleResponse(path, 'get', { ...damaged, body: '{"v":3}', revision: 'r3' });
+      expect((await rs.local.getNodes([path]))[path].common.body).to.equal('{"v":3}');
+    });
+
+    it('accepts a text that became empty', async function() {
+      const { rs } = fixture(); rs.remote.keepsPartialUploads = true;
+      await rs.local.setNodes({ [path]: { path, common: { body: 'text', contentType: type, revision: 'r1' } } });
+      await rs.sync.handleResponse(path, 'get', { statusCode: 200, body: '', contentType: type, revision: 'r2' });
+      expect((await rs.local.getNodes([path]))[path].common.body).to.equal('');
+    });
+  });
+
   it('lists a document again that another client edited while this one deleted it', async function() {
     const { rs, operation } = fixture();
     const folders = {
