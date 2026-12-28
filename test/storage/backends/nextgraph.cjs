@@ -2,10 +2,6 @@ const { randomUUID } = require('node:crypto');
 const { startFake } = require('../servers/nextgraph-fake.cjs');
 const { sharedBugs } = require('../known-bugs.cjs');
 
-const forked = 'Edits made while offline become two versions of the file in NextGraph. Reading it then answers 409, ' +
-  'so the app only gets that error and no conflict event, and downloading other files stops until ' +
-  'the app calls rs.nextgraph.resolveConflict().';
-
 /**
  * NextGraph apps run in an iframe of the wallet page. The harness thinks that the page is
  * the app, so open the app inside the wallet and point the page's functions at that iframe.
@@ -45,9 +41,6 @@ module.exports = {
 
   known: {
     ...sharedBugs,
-    'both edit, one of them offline: the app can choose a version': forked,
-    'both edit, one of them offline: storing a merged version is enough': forked,
-    'one deletes offline while the other edits: the edit is not lost silently': forked,
     'name with quotes, backslash and angle brackets': 'The NextGraph backend refuses a backslash in a name, and rs.js reports that as a network error and keeps retrying.'
   }
 };

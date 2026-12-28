@@ -5,6 +5,8 @@ export type RSItem = {
   revision?: string;
   timestamp?: number;
   itemsMap?: { [key: string]: any; };
+  /** This browser uploaded this version. */
+  uploaded?: boolean;
   previousBody?: string | object | ArrayBuffer | ArrayBufferView | false;
   previousContentType?: string;
 }

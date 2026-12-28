@@ -42,10 +42,10 @@ format. The provider does not automatically migrate that data. Export before
 switching providers and import through the app where available.
 
 An acknowledged save means Atomic persisted a revision. Two independent
-clients can still append competing revisions. The provider reports conflict
-instead of silently replacing either version, unless both hold the same
-contents, for example because an upload and its retry both arrived. History is retained and reads
-can become expensive for large libraries. This experimental provider does not
+clients can still append competing revisions. All devices then choose the one
+that was made last, and the app that saved the other one gets a `conflict`
+event. See [Conflicts](./interrupted-writes.md#conflicts). History is retained
+and reads can become expensive for large libraries. This experimental provider does not
 yet support public links.
 
 ## Data for other apps

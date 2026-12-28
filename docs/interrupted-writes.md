@@ -32,11 +32,24 @@ backend treats two versions with the same contents as one.
 
 ## Conflicts
 
-An app does not need to know whether a write was interrupted. It gets a `change`
-event with origin `conflict`, with the local version in `oldValue`, the version
-on the storage in `newValue` and the common one in `lastCommonValue`. The cache
-adopts the version on the storage. To keep the local version, or a merged one,
-store it again. **An app that ignores the event loses the local edit.**
+When two browsers edit the same document, the version on the storage wins. The
+app whose edit loses gets a `change` event with origin `conflict`. It looks like
+an update that follows its own edit: `oldValue` is the local version, `newValue`
+the version on the storage, and `lastCommonValue` the last version before both.
+Reading the document then gives the version on the storage. The other app gets
+no conflict event. This is the same after an offline edit, a reload or an
+interrupted write.
+
+An app that shows `newValue` for every change event is up to date without any
+extra code. To keep the local version, or a merged one, store it again. **An app
+that does not do that loses the local edit.**
+
+NextGraph also accepts writes while the device is offline, so it can receive two
+versions that were both saved. The same can happen on Atomic when two devices
+save at the same moment. All devices then choose the version that was made last,
+going by the clocks of the devices, and prefer an edit over a deletion. The app
+that uploaded the other version gets the event. That version stays in the
+history of the storage.
 
 ## Writes that rs.js cannot settle
 

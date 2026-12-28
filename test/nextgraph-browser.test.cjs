@@ -67,7 +67,7 @@ test('strict CSP, selected wallet redirect and real SDK RPC: '+walletOrigin,asyn
   for(const port of ports)port.postMessage({stream:true,ret:{V0:{DiscreteOrmUpdate:[{op:'add',path:'/'+key,value}]}}});
  },{base:first.revision});
  await appFrame.waitForFunction(()=>rs.nextgraph.listConflicts().length===1);
- assert.equal((await appFrame.evaluate(()=>rs.nextgraph.get('/notes/a'))).statusCode,409);
+ assert.equal((await appFrame.evaluate(()=>rs.nextgraph.get('/notes/a'))).body,'left');
  await appFrame.evaluate(id=>rs.nextgraph.resolveConflict('/notes/a',id),second.revision);
  assert.equal((await appFrame.evaluate(()=>rs.nextgraph.get('/notes/a'))).body,'left');
  await page.evaluate(()=>window.failSave=true);

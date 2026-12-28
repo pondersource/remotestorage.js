@@ -2,7 +2,8 @@ import type { OneDriveRecord } from './onedrive-format';
 import type { RemoteResponse } from './remote';
 
 /** Immutable revisions stored in separate CRDT map keys. Byte strings themselves
- * are not mergeable: concurrent heads remain explicit until the user resolves them.
+ * are not mergeable. Every device picks the same one of several concurrent heads,
+ * and the others stay in the history until the next write names them as parents.
  */
 export interface DocumentRevision {
   version: 1;
@@ -70,12 +71,45 @@ export function documentHeads(records: DocumentRevision[], path: string): Docume
 }
 
 /**
- * Whether concurrent heads all hold the same contents, for example because an
- * upload and its retry both arrived. There is nothing to choose between then.
+ * The version that wins among concurrent ones: the last one made, but never a
+ * deletion while somebody else edited the document. All devices choose alike.
  */
-export function equalHeads(heads: DocumentRevision[]): boolean {
+export function currentHead(heads: DocumentRevision[]): DocumentRevision | undefined {
+  return [...heads].sort((a, b) => Number(a.deleted) - Number(b.deleted) || b.created - a.created || (a.id < b.id ? 1 : -1))[0];
+}
+
+/**
+ * The winner and the heads with the same contents, for example because an
+ * upload and its retry both arrived. There is nothing to choose between those.
+ */
+export function currentHeads(heads: DocumentRevision[]): DocumentRevision[] {
   const contents = ({ deleted, file }: DocumentRevision) => JSON.stringify([deleted, file?.contentType, file?.data]);
-  return heads.every(head => contents(head) === contents(heads[0]));
+  const winner = currentHead(heads);
+  return winner ? [winner, ...heads.filter(head => head !== winner && contents(head) === contents(winner))] : [];
+}
+
+/** A version and what it was based on, back to the first one. Versions that lost to another one are left out. */
+function lineage(records: DocumentRevision[], heads: DocumentRevision[]): DocumentRevision[] {
+  const byId = new Map(records.map(record => [record.id, record])), result: DocumentRevision[] = [];
+  let current = currentHeads(heads);
+  while (current.length) {
+    result.push(...current);
+    current = currentHeads([...new Set(current.flatMap(record => record.parents))].map(id => byId.get(id)).filter(Boolean));
+  }
+  return result;
+}
+
+/**
+ * When this revision lost to a concurrent one: the last version before both.
+ * Undefined when it is the current version, or when the current one builds on it.
+ */
+export function lostRevision(records: DocumentRevision[], path: string, id: string): { base?: DocumentRevision } | undefined {
+  const history = records.filter(record => record.path === path);
+  const lost = history.find(record => record.id === id);
+  if (!lost) { return undefined; }
+  const winning = lineage(history, documentHeads(history, path));
+  if (winning.includes(lost)) { return undefined; }
+  return { base: lineage(history, [lost]).find(record => winning.includes(record)) };
 }
 
 export function documentRevision(path: string, parents: DocumentRevision[], file?: OneDriveRecord): DocumentRevision {

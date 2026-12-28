@@ -327,7 +327,7 @@ test.describe('two browsers', () => {
    * Both browsers have the file and change it without knowing of the other's change.
    * With `offline` the first browser makes its change over a dead connection.
    */
-  async function diverge(connect, local, remote, { offline = false } = {}) {
+  async function diverge(connect, local, remote, { offline = false, reload = false } = {}) {
     const { first, second } = await roundTrip(connect, 'shared.txt', 'base');
     const change = (device, text) => text === undefined ? device.call('remove', 'shared.txt') : device.store('shared.txt', text);
     if (offline) {
@@ -337,7 +337,10 @@ test.describe('two browsers', () => {
     } else { await first.call('pause'); }
     await change(second, remote);
     await second.settle();
+    // Reload before the first browser can sync again.
+    if (reload) { await first.call('pause'); }
     if (offline) { await first.goOnline(); } else { await change(first, local); }
+    if (reload) { await first.reload(); }
     return { first, second };
   }
   const hearsConflict = async (device, count = 1) => {
@@ -364,6 +367,43 @@ test.describe('two browsers', () => {
     await first.settle();
     await second.receives('shared.txt', 'mine and theirs');
     await first.receives('shared.txt', 'mine and theirs');
+  });
+
+  /**
+   * To the app, a conflict is an update that follows its own edit: from its own
+   * version to the one on the storage, which it can read from then on. The other
+   * browser hears nothing. `made` is how the app learned of its own version.
+   */
+  async function losesTo({ loser, winner, made }) {
+    await hearsConflict(loser);
+    await loser.settle();
+    await winner.settle();
+    const changes = (await loser.events('changes')).filter(change => change.path === 'shared.txt');
+    const own = changes.map(change => change.newValue?.text).lastIndexOf('mine');
+    expect(changes[own]).toMatchObject({ origin: made, newValue: { text: 'mine' } });
+    expect(changes.slice(own + 1)).toEqual([{ ...bothVersions, origin: 'conflict', read: { text: 'theirs' } }]);
+    expect(await loser.text('shared.txt')).toBe('theirs');
+    expect(await winner.text('shared.txt')).toBe('theirs');
+    expect(await winner.events('conflicts')).toEqual([]);
+    await loser.reload();
+    await loser.settle();
+    expect(await loser.text('shared.txt')).toBe('theirs');
+    expect(await loser.events('conflicts')).toEqual([]);
+  }
+
+  test('the losing app sees its edit replaced by the version on the storage', async ({ connect }) => {
+    const { first, second } = await diverge(connect, 'mine', 'theirs');
+    await losesTo({ loser: first, winner: second, made: 'window' });
+  });
+
+  test('the losing app sees its offline edit replaced by the version on the storage', async ({ connect }) => {
+    const { first, second } = await diverge(connect, 'mine', 'theirs', { offline: true });
+    await losesTo({ loser: first, winner: second, made: 'window' });
+  });
+
+  test('the losing app sees its offline edit replaced after a reload', async ({ connect }) => {
+    const { first, second } = await diverge(connect, 'mine', 'theirs', { offline: true, reload: true });
+    await losesTo({ loser: first, winner: second, made: 'local' });
   });
 
   test('both edit, one of them offline: the app can choose a version', async ({ connect }) => {
