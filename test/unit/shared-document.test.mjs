@@ -171,6 +171,22 @@ describe('SharedDocument', function () {
       stop();
     });
 
+    it('reports that checks succeed again when nothing changed', async () => {
+      fetchStub.callsFake(async () => reply('same'));
+      const events = [];
+      const stop = new SharedDocument(ADDRESS).onChange(() => events.push('change'), {
+        interval: 2000,
+        onError: () => events.push('error'),
+        onSuccess: () => events.push('success')
+      });
+      await clock.tickAsync(0);
+      fetchStub.onSecondCall().rejects(new Error('offline'));
+      await clock.tickAsync(2000);
+      await clock.tickAsync(4000);
+      stop();
+      expect(events).to.deep.equal(['success', 'change', 'error', 'success']);
+    });
+
     it('keeps checking when a handler throws', async () => {
       const log = sinon.stub(console, 'error');
       let n = 0;

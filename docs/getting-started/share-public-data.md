@@ -68,7 +68,9 @@ const stop = shared.onChange(file => {
 
 The address stays the same when the document is overwritten, so it only has to
 be exchanged once. Changes are found by checking regularly, not while the page
-is hidden, and less often while checks fail.
+is hidden, and less often while checks fail. If you show a message in
+`onError`, pass `onSuccess` too and remove the message there: it is called after
+every successful check, also when the document did not change.
 
 ::: warning
 The document is written by someone else, who can put anything in it. Always

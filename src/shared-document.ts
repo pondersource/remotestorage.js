@@ -20,6 +20,11 @@ export interface SharedChangeOptions {
   interval?: number;
   /** Called when a check fails. Checking continues, at growing intervals. */
   onError?: (error: unknown) => void;
+  /**
+   * Called after every check that succeeds, also when nothing changed, e.g. to
+   * remove a message that `onError` showed.
+   */
+  onSuccess?: () => void;
 }
 
 const DEFAULT_MAX_SIZE = 10 * 1024 * 1024;
@@ -192,6 +197,7 @@ export class SharedDocument {
       try {
         const file = await this.read();
         failures = 0;
+        if (!stopped) { guarded(() => options.onSuccess?.()); }
         if (!stopped && !sameFile(seen, file)) {
           seen = file;
           guarded(() => callback(file));
