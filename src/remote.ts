@@ -240,6 +240,11 @@ export interface Remote {
   supportsContentTypes?: boolean;
   /** Whether a folder validator covers every descendant. Defaults to true. @internal */
   folderETagsAreRecursive?: boolean;
+  /**
+   * Whether a folder outlives its last document on this storage. Listings from
+   * the cache then leave out folders that hold no documents. @internal
+   */
+  keepsEmptyFolders?: boolean;
 
   /**
    * Whether other people can read documents under `/public/` at the address

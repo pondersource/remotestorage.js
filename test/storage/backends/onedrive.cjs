@@ -34,6 +34,7 @@ module.exports = {
     ...sharedBugsExcept('name with a JavaScript object property'),
     'name with quotes, backslash and angle brackets': 'rs.js refuses a backslash, although it encodes every name before OneDrive sees it.',
     'name with 180 characters': 'rs.js stores names in base64 and refuses more than 177 bytes, although OneDrive allows 255 characters.',
+    'a folder is gone with its last file, and comes back with a new one': 'OneDrive keeps empty folders and rs.js neither removes nor hides them.',
     'ten folders deep, and gone after deleting the only file': 'OneDrive keeps empty folders and rs.js neither removes nor hides them.'
   }
 };

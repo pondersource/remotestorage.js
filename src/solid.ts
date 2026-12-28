@@ -35,6 +35,7 @@ export class Solid extends RemoteBase implements Remote {
   readonly sharesPublicDocuments = true;
   getStorageIdentity(): string { return JSON.stringify([this.userAddress || '', this.selectedPodURL || '']); }
   readonly folderETagsAreRecursive = false;
+  readonly keepsEmptyFolders = true;
   readonly minRefreshInterval = 60000;
   authURL: string | null = null;
   podURLs: string[] | null = null;

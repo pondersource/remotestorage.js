@@ -51,6 +51,7 @@ module.exports = {
     ...sharedBugsExcept('name with a JavaScript object property'),
     'two tabs of one browser write at the same moment':
       'Both tabs create the folders on their own. Drive then has two with the same name and rs.js reads only one of them, so uploaded files disappear.',
+    'a folder is gone with its last file, and comes back with a new one': 'Google Drive keeps empty folders, and rs.js lists them.',
     'ten folders deep, and gone after deleting the only file': 'Google Drive keeps empty folders, and rs.js lists them.'
   }
 };
