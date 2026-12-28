@@ -4,6 +4,7 @@ import type { Remote, RemoteResponse, RemoteSettings } from './remote';
 import { discoverLWS } from './lws-discovery';
 import LWSPathMap from './lws-path-map';
 import LWSOpenID from './lws-openid';
+import { decodeText } from './util';
 
 const SETTINGS_KEY = 'remotestorage:lws';
 const EXCHANGE = 'urn:ietf:params:oauth:grant-type:token-exchange';
@@ -305,7 +306,7 @@ class LWS extends RemoteBase implements Remote {
       // A paginated container validator does not necessarily cover every page.
       delete result.revision;
     } else if (/^(text\/|application\/(?:[^;]+\+)?json\b)/i.test(result.contentType || '')) {
-      const text = await response.text();
+      const text = decodeText(await response.arrayBuffer());
       // Remote responses retain wire text, as WireClient does. BaseClient's
       // object API parses JSON; the sync cache must compare identical body types.
       result.body = text;

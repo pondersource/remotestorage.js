@@ -46,7 +46,7 @@ export function alternateName(name: string): string {
 export function decodeName(name: string): string | undefined {
   if (!name.startsWith('rs-')) { return undefined; }
   try {
-    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(unbase64url(name.slice(3).split('.')[0]));
+    const decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(unbase64url(name.slice(3).split('.')[0]));
     return [encodeName(decoded), alternateName(decoded)].includes(name) ? decoded : undefined;
   } catch { return undefined; }
 }
@@ -81,7 +81,7 @@ export function decodeRecord(value: unknown): { body: any; contentType: string }
   const charset = record.contentType.match(/charset\s*=\s*["']?([^;\s"']+)/i)?.[1].toLowerCase();
   let text: string;
   if (textual && (!charset || ['utf-8', 'utf8'].includes(charset))) {
-    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+    try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
     catch { /* Keep non-UTF-8 files readable as their original bytes. */ }
   }
   // Match WireClient's transport contract: JSON files are serialized text.

@@ -1,7 +1,5 @@
 /** Bugs in the shared part of rs.js, so every backend has them. Remove an entry together with its fix. */
-const sharedBugs = {
-  'text with a byte order mark, mixed line endings and emoji': 'Reading text drops a leading byte order mark.'
-};
+const sharedBugs = {};
 
 /** The shared bugs, without the scenarios that pass on this backend for a reason of its own. */
 const sharedBugsExcept = (...titles) => Object.fromEntries(Object.entries(sharedBugs).filter(([title]) => !titles.includes(title)));

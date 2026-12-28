@@ -8,7 +8,7 @@ import SchemaNotFound from './schema-not-found-error';
 import EventHandling from './eventhandling';
 import config from './config';
 import { parseSharedAddress } from './shared-document';
-import { applyMixins, cleanPath, isFolder } from './util';
+import { applyMixins, cleanPath, isFolder, parseJSON } from './util';
 
 function getModuleNameFromBase(path: string): string {
   const parts = path.split('/');
@@ -406,7 +406,7 @@ export class BaseClient {
           return this.storage.get(this.makePath(path + key), maxAge)
             .then((o: QueuedRequestResponse) => {
               if (typeof o.body === 'string') {
-                try { o.body = JSON.parse(o.body); }
+                try { o.body = parseJSON(o.body); }
                 catch (e) { /* empty */ }
               }
               if (typeof o.body === 'object') {
@@ -551,7 +551,7 @@ export class BaseClient {
         return r.body;
       } else if (typeof r.body === 'string') {
         try {
-          return JSON.parse(r.body);
+          return parseJSON(r.body);
         } catch (e) {
           throw new Error("Not valid JSON: " + this.makePath(path));
         }
@@ -882,7 +882,7 @@ export class BaseClient {
           || (/^application\/(.*)json(.*)/.exec(event[fieldNamePrefix + 'ContentType']))) {
           if (typeof event[fieldNamePrefix + 'Value'] === 'string') {
             try {
-              event[fieldNamePrefix + 'Value'] = JSON.parse(event[fieldNamePrefix + 'Value']);
+              event[fieldNamePrefix + 'Value'] = parseJSON(event[fieldNamePrefix + 'Value']);
             } catch (e) {
               // empty
             }

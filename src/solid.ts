@@ -4,7 +4,7 @@ import type RemoteStorage from './remotestorage';
 import { RemoteBase } from './remote';
 import type { Remote, RemoteResponse, RemoteSettings } from './remote';
 import config from './config';
-import { cleanPath, getJSONFromLocalStorage, localStorageAvailable } from './util';
+import { cleanPath, decodeText, getJSONFromLocalStorage, localStorageAvailable } from './util';
 import SolidStorage from './solid-storage';
 import { SolidNotifications } from './solid-notifications';
 
@@ -329,7 +329,7 @@ export class Solid extends RemoteBase implements Remote {
     result.contentType = response.headers.get('Content-Type') || 'application/octet-stream';
     const mime = result.contentType.split(';')[0].trim().toLowerCase();
     result.body = mime.startsWith('text/') || /(?:\/json|\+json|\/xml|\+xml|\/javascript)$/.test(mime)
-      ? await response.text() : await response.arrayBuffer();
+      ? decodeText(await response.arrayBuffer()) : await response.arrayBuffer();
     return result;
   }
 
