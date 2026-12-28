@@ -5,16 +5,17 @@ import type { RSItem, RSNode, RSNodes, ProcessNodes } from './interfaces/rs_node
 import Env from './env';
 import EventHandling from './eventhandling';
 import config from './config';
-import { withCacheTransaction } from './cache-transaction';
 import log from './log';
 import {
   applyMixins,
   deepClone,
   equal,
   globalContext,
+  hasOwn,
   isDocument,
   isFolder,
   pathsFromRoot,
+  setOwn,
   stripLegacyCharsetBinary
 } from './util';
 
@@ -92,7 +93,7 @@ function updateFolderNodeWithItemName (node: RSNode, itemName: string): RSNode {
   if (!node.local.itemsMap) {
     node.local.itemsMap = node.common.itemsMap;
   }
-  node.local.itemsMap[itemName] = true;
+  setOwn(node.local.itemsMap, itemName, true);
 
   return node;
 }
@@ -118,9 +119,69 @@ abstract class CachingLayer {
   // refactored. Right now it's almost impossible to refactor as there's no
   // explanation of why things are implemented certain ways or what the goal(s)
   // of the behavior are. -slvrbckt (+1 -les)
-  private _updateNodesRunning = false;
-  private _updateNodesQueued = [];
+  private _localUpdates: Promise<void> = Promise.resolve();
 
+
+  /**
+   * Serialize local read–modify–write operations, including sync reconciliation.
+   * Acquire before reading and release after persisting. Callbacks must not await
+   * another queued operation; sync's internal helpers run within the outer job.
+   * Backends whose storage is shared between browser tabs also hold a Web Lock
+   * (when the browser supports it), so tabs don't overwrite each other's updates.
+   * @internal
+   */
+  withLocalUpdate<T> (update: () => Promise<T>): Promise<T> {
+    const result = this._localUpdates.then(() => this._withSharedLock(update));
+    // A rejected operation must not prevent subsequent writes from running.
+    this._localUpdates = result.then(() => undefined, () => undefined);
+    // Return a derived promise: the handler above marks `result` as handled,
+    // which would hide an unobserved rejection from the caller.
+    return result.then(value => value);
+  }
+
+  /**
+   * Name of the Web Lock guarding storage that other tabs can write to, or
+   * `undefined` when the storage belongs to this instance alone.
+   * @internal
+   */
+  protected sharedLockName (): string | undefined {
+    // Distinct from the network write lease; see `acquireWriteLease`.
+    return this.sharedCacheId && 'remotestorage:cache:' + this.sharedCacheId;
+  }
+
+  /**
+   * Resolves once every node passed to `setNodes` so far has been persisted,
+   * so the next lock holder (possibly in another tab) reads it from storage.
+   * Not needed when `setNodes` itself resolves after the commit, as it does in
+   * all built-in caches.
+   * @internal
+   */
+  protected waitForCommit (): Promise<void> {
+    return Promise.resolve();
+  }
+
+  private _withSharedLock<T> (update: () => Promise<T>): Promise<T> {
+    const name = this.sharedLockName();
+    const locks: LockManager | undefined = globalContext.navigator?.locks;
+    // Wait for the commit even without a lock, so a failed write is reported.
+    const run = async (): Promise<T> => {
+      try {
+        const result = await update();
+        await this.waitForCommit();
+        return result;
+      } catch (err) {
+        // Wait for the commit even on failure, so the lock is not released
+        // while the write buffer drains. Swallow its error to keep the
+        // update's own error: a failed commit must not mask why the update
+        // failed (e.g. a session that ended mid-operation).
+        await this.waitForCommit().catch(() => undefined);
+        throw err;
+      }
+    };
+    if (!name || !locks) { return run(); }
+
+    return locks.request(name, run);
+  }
 
   // functions that will be overwritten
   // ----------------------------------
@@ -179,8 +240,7 @@ abstract class CachingLayer {
           if (item) {
             if (isFolder(path)) {
               for (const i in item.itemsMap) {
-                // the hasOwnProperty check here is only because our jshint settings require it:
-                if (item.itemsMap.hasOwnProperty(i) && item.itemsMap[i] === false) {
+                if (hasOwn(item.itemsMap, i) && item.itemsMap[i] === false) {
                   delete item.itemsMap[i];
                 }
               }
@@ -279,14 +339,19 @@ abstract class CachingLayer {
   }
 
   flush(path: string): Promise<void> {
-    return withCacheTransaction(this, () => this._getAllDescendentPaths(path).then((paths: string[]) => {
+    return this.withLocalUpdate(() => this._flush(path));
+  }
+
+  private _flush(path: string): Promise<void> {
+    return this._getAllDescendentPaths(path).then((paths: string[]) => {
       return this.getNodes(paths);
-    }).then((nodes: RSNodes) => {
+    }).then(async (nodes: RSNodes) => {
+      const changes: ChangeObj[] = [];
       for (const nodePath in nodes) {
         const node = nodes[nodePath];
 
         if (node && node.common && node.local) {
-          this.emitChange({
+          changes.push({
             path: node.path,
             origin: 'local',
             oldValue: (node.local.body === false ? undefined : node.local.body),
@@ -296,8 +361,11 @@ abstract class CachingLayer {
         nodes[nodePath] = undefined;
       }
 
-      return this.setNodes(nodes);
-    }));
+      await this.setNodes(nodes);
+      // Announce changes only once they are persisted; a failed commit rejects.
+      await this.waitForCommit();
+      changes.forEach(change => this.emitChange(change));
+    });
   }
 
   /**
@@ -337,73 +405,50 @@ abstract class CachingLayer {
   }
 
   private _updateNodes(paths: string[], _processNodes: ProcessNodes): Promise<QueuedRequestResponse> {
-    return withCacheTransaction(this, () => new Promise((resolve, reject) => {
-      this._doUpdateNodes(paths, _processNodes, {
-        resolve: resolve,
-        reject: reject
-      });
-    }));
+    return this.withLocalUpdate(() => this._doUpdateNodes(paths, _processNodes));
   }
 
-  private async _doUpdateNodes(paths: string[], _processNodes: ProcessNodes, promise): Promise<void> {
-    if (this._updateNodesRunning) {
-      this._updateNodesQueued.push({
-        paths: paths,
-        cb: _processNodes,
-        promise: promise
-      });
-      return;
-    }
-    this._updateNodesRunning = true;
+  private async _doUpdateNodes(paths: string[], _processNodes: ProcessNodes): Promise<QueuedRequestResponse> {
+    let nodes = await this.getNodes(paths);
+    const existingNodes = deepClone(nodes);
+    const changeEvents = [];
 
-    try {
-      let nodes = await this.getNodes(paths);
-      const existingNodes = deepClone(nodes);
-      const changeEvents = [];
+    nodes = _processNodes(paths, nodes);
 
-      nodes = _processNodes(paths, nodes);
-
-      for (const path in nodes) {
-        const node = nodes[path];
-        if (equal(node, existingNodes[path])) {
-          delete nodes[path];
-        } else if (isDocument(path)) {
-          if (
-            !equal(node.local.body, node.local.previousBody) ||
-            node.local.contentType !== node.local.previousContentType
-          ) {
-            changeEvents.push({
-              path: path,
-              origin: 'window',
-              oldValue: node.local.previousBody,
-              newValue: node.local.body === false ? undefined : node.local.body,
-              oldContentType: node.local.previousContentType,
-              newContentType: node.local.contentType
-            });
-          }
-          if (node.local.body === undefined) {
-            // no remote connected, remove deleted node from cache immediately
-            nodes[path] = undefined;
-          } else {
-            delete node.local.previousBody;
-            delete node.local.previousContentType;
-          }
+    for (const path in nodes) {
+      const node = nodes[path];
+      if (equal(node, existingNodes[path])) {
+        delete nodes[path];
+      } else if (isDocument(path)) {
+        if (
+          !equal(node.local.body, node.local.previousBody) ||
+          node.local.contentType !== node.local.previousContentType
+        ) {
+          changeEvents.push({
+            path: path,
+            origin: 'window',
+            oldValue: node.local.previousBody,
+            newValue: node.local.body === false ? undefined : node.local.body,
+            oldContentType: node.local.previousContentType,
+            newContentType: node.local.contentType
+          });
+        }
+        if (node.local.body === undefined) {
+          // no remote connected, remove deleted node from cache immediately
+          nodes[path] = undefined;
+        } else {
+          delete node.local.previousBody;
+          delete node.local.previousContentType;
         }
       }
-
-      await this.setNodes(nodes);
-      this._emitChangeEvents(changeEvents);
-
-      promise.resolve({ statusCode: 200 });
-    } catch (err) {
-      promise.reject(err);
     }
 
-    this._updateNodesRunning = false;
-    const nextJob = this._updateNodesQueued.shift();
-    if (nextJob) {
-      await this._doUpdateNodes(nextJob.paths, nextJob.cb, nextJob.promise);
-    }
+    await this.setNodes(nodes);
+    // Announce changes only once they are persisted; a failed commit rejects.
+    await this.waitForCommit();
+    this._emitChangeEvents(changeEvents);
+
+    return { statusCode: 200 };
   }
 
   private _emitChangeEvents(events: RSEvent[]) {

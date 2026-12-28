@@ -1,3 +1,4 @@
+import { setOwn } from './util';
 import { PublicClientApplication, type AccountInfo, type IPublicClientApplication } from '@azure/msal-browser';
 import { RemoteBase, type Remote, type RemoteResponse, type RemoteSettings } from './remote';
 import type RemoteStorage from './remotestorage';
@@ -230,7 +231,7 @@ class OneDrive extends RemoteBase implements Remote {
           const name = decodeName(child.name);
           if (name === undefined) { continue; }
           if (!child.eTag) { throw new Error('OneDrive returned a child without a validator.'); }
-          items[name + (child.folder ? '/' : '')] = { ETag: this.stripQuotes(child.eTag) };
+          setOwn(items, name + (child.folder ? '/' : ''), { ETag: this.stripQuotes(child.eTag) });
         }
         next = data['@odata.nextLink'];
       }

@@ -1,4 +1,3 @@
-import { withCacheTransaction } from './cache-transaction';
 import type RemoteStorage from './remotestorage';
 import type { RSItem, RSNode, RSNodes } from './interfaces/rs_node';
 import type { QueuedRequestResponse } from './interfaces/queued_request_response';
@@ -11,15 +10,17 @@ import Authorize from './authorize';
 import SyncError from './sync-error';
 import UnauthorizedError from './unauthorized-error';
 import { equalContentTypes } from './content-type';
-import { acquireWriteLease, type WriteLease } from './write-lease';
+import { acquireWriteLease, supportsWriteLease, type WriteLease } from './write-lease';
 import {
   applyMixins,
   deepClone,
   equal,
   globalContext,
+  hasOwn,
   isFolder,
   isDocument,
-  pathsFromRoot
+  pathsFromRoot,
+  setOwn
 } from './util';
 
 let setupSync, syncOnConnect;
@@ -34,13 +35,31 @@ interface ResponseStatus {
   networkProblems: boolean | undefined;
 }
 
+/**
+ * A push version as sent by a request, with the `common` revision the request
+ * was based on (`undefined` for an initial PUT).
+ */
+type SentPush = RSNode['push'] & { baseRevision?: string };
+
 interface SyncTask {
   action: "get" | "put" | "delete";
   path: string;
   promise: Promise<RemoteResponse>;
-  operationId?: string;
+  /** Set on a GET that checks what became of the interrupted write in `push`. */
   recovering?: boolean;
   releaseLease?: () => void;
+  /**
+   * The push version this task sent (PUT/DELETE), or is recovering (GET).
+   * Another tab sharing the cache may replace `node.push` while the request is
+   * in flight, so the response is reconciled against this, not the cached
+   * `push`.
+   */
+  push?: SentPush;
+  /**
+   * Set when another tab sharing the cache is still pushing this path. No
+   * request is made; the path is picked up again once that push is done.
+   */
+  deferred?: boolean;
 }
 
 let operationSequence = 0;
@@ -48,7 +67,7 @@ function nextOperationId(): string {
   return globalContext.crypto?.randomUUID?.() || Date.now().toString(36) + '-' + (++operationSequence) + '-' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
 }
 
-function taskFor (action: SyncTask["action"], path: SyncTask["path"], promise: SyncTask["promise"]): SyncTask {
+function taskFor (action: SyncTask["action"], path: SyncTask["path"], promise: SyncTask["promise"], push?: SentPush): SyncTask {
   // Observe the response promise at creation time, so a task that is abandoned
   // before `finishTask()` awaits it (e.g. after `disconnect()`) cannot produce
   // an unhandled rejection. `finishTask()` still surfaces the failure to
@@ -56,7 +75,18 @@ function taskFor (action: SyncTask["action"], path: SyncTask["path"], promise: S
   promise.catch(() => {
     // Intentionally empty: only here to mark the rejection as observed.
   });
-  return { action, path, promise };
+  return push ? { action, path, promise, push } : { action, path, promise };
+}
+
+/**
+ * Whether two push versions are the same one, i.e. a response for `a` also
+ * acknowledges `b`.
+ */
+function isSamePush (a: RSItem | undefined, b: RSItem | undefined): boolean {
+  return !!a && !!b &&
+         a.timestamp === b.timestamp &&
+         a.contentType === b.contentType &&
+         equal(a.body, b.body);
 }
 
 const SESSION_ENDED_MESSAGE = 'Sync session ended before the request could be fulfilled.';
@@ -106,6 +136,19 @@ function mergeMutualDeletion (node: RSNode): RSNode {
     delete node.local;
   }
   return node;
+}
+
+function isLocallyVisible (node: RSNode): boolean {
+  const latest = node && (node.local || node.push || node.common);
+  if (!latest) { return false; }
+
+  return isFolder(node.path) ?
+    Object.values(latest.itemsMap || {}).some(item => item === true) :
+    latest.body !== undefined && latest.body !== false;
+}
+
+function hasListing (node: RSNode): boolean {
+  return !!(node.local?.itemsMap || node.common?.itemsMap);
 }
 
 function handleVisibility (env, rs): void {
@@ -250,7 +293,7 @@ export class Sync {
     if (lease) { this.writeLeases.add(lease); }
     try {
       if (!lease) { throw new Error('Write ownership cannot be established. Export the retained local changes.'); }
-      await withCacheTransaction(this._sessionLocal, async () => {
+      await this._sessionLocal.withLocalUpdate(async () => {
         const nodes = await this._sessionLocal.getNodes([path]), node = nodes[path], operation = node?.push?.operation;
         this.assertCurrentSession();
         if (!operation || operation.id !== operationId || operation.version !== 1 || !operation.owned || operation.destination !== this.destination()) {
@@ -262,7 +305,7 @@ export class Sync {
       });
       const response = await this.rs.remote.get(path);
       if (![200, 404].includes(response.statusCode)) { throw new SyncError('The remote version could not be refreshed for recovery.'); }
-      await withCacheTransaction(this._sessionLocal, async () => {
+      await this._sessionLocal.withLocalUpdate(async () => {
         const node = (await this._sessionLocal.getNodes([path]))[path];
         this.assertCurrentSession();
         if (node?.push?.operation?.id !== operationId || node.push.operation.destination !== this.destination()) {
@@ -283,7 +326,7 @@ export class Sync {
     if (!['local', 'remote'].includes(choice) || !this.rs.access.checkPathPermission(path, 'rw')) {
       throw new Error('This write recovery decision is not permitted.');
     }
-    const snapshot = await withCacheTransaction(this._sessionLocal, async () => {
+    const snapshot = await this._sessionLocal.withLocalUpdate(async () => {
       const node = (await this._sessionLocal.getNodes([path]))[path];
       this.assertCurrentSession();
       if (node?.push?.operation?.id !== operationId || node.push.operation.version !== 1 || node.push.operation.state !== 'conflict' || !node.push.operation.observed ||
@@ -296,7 +339,7 @@ export class Sync {
     if (lease) { this.writeLeases.add(lease); }
     try {
       if (!lease) { throw new Error('Write ownership cannot be established. Export the retained local changes.'); }
-      await withCacheTransaction(this._sessionLocal, async () => {
+      await this._sessionLocal.withLocalUpdate(async () => {
         const node = (await this._sessionLocal.getNodes([path]))[path];
         this.assertCurrentSession();
         if (node?.push?.operation?.id !== operationId || node.push.operation.destination !== this.destination()) {
@@ -311,7 +354,7 @@ export class Sync {
       if (![200, 404].includes(response.statusCode)) { throw new SyncError('The remote version could not be refreshed for review.'); }
       const observed: RSItem = { body: response.statusCode === 404 ? false : response.body,
         contentType: response.contentType, revision: response.revision, timestamp: this.now() };
-      await withCacheTransaction(this._sessionLocal, async () => {
+      await this._sessionLocal.withLocalUpdate(async () => {
         const nodes = await this._sessionLocal.getNodes([path]), node = nodes[path];
         this.assertCurrentSession();
         if (node?.push?.operation?.id !== operationId || node.push.operation.destination !== this.destination()) { throw new Error('This recovery selection is no longer current.'); }
@@ -531,6 +574,8 @@ export class Sync {
 
       if (this.parkedWrite(node)) { return; }
       if (typeof node?.path === 'string' && node.push && isDocument(node.path) && this.rs.access.checkPathPermission(node.path, 'rw')) {
+        // A lease shows whether another tab is still pushing; without one, wait.
+        if (!supportsWriteLease(this._sessionLocal.sharedCacheId, this.destination()) && this.waitsForPendingPush(node)) { return; }
         this.addTask(node.path); num++; return;
       }
 
@@ -540,7 +585,7 @@ export class Sync {
           this.addTask(node.path);
           num++;
         }
-      } else if (this.needsFetch(node) &&
+      } else if (this.needsFetch(node) && !this.waitsForPendingPush(node) &&
                  this.rs.access.checkPathPermission(node.path, 'r')) {
         this.addTask(node.path);
         num++;
@@ -589,9 +634,34 @@ export class Sync {
     if (this.inConflict(node)) {
       return false;
     }
-    if (node.local && !node.push) {
+    if (node.local && !this.hasPendingPush(node)) {
       return true;
     }
+  }
+
+  /**
+   * Whether the node has a push marker whose push may still be in flight.
+   * Each request times out after `config.requestTimeout`; a push can take a
+   * few requests (a token refresh and retry, or a lookup before the write).
+   * An older marker was left behind (e.g. by a closed tab), as was one marked
+   * as interrupted: its outcome is unknown and has to be recovered.
+   *
+   * This only matters without Web Locks. Otherwise the write lease shows
+   * whether another tab is still pushing (see `acquireWriteLease`).
+   */
+  hasPendingPush (node: RSNode): boolean {
+    return !!node.push && (node.push.operation?.state || 'pending') === 'pending' &&
+           this.now() - (node.push.timestamp || 0) < 3 * config.requestTimeout;
+  }
+
+  /**
+   * Whether a local change must wait for another tab's push of this node to
+   * finish. Replacing its marker, or fetching the revision it is creating,
+   * would let that push's result discard the local change.
+   */
+  waitsForPendingPush (node: RSNode): boolean {
+    return (this.needsRemotePut(node) || this.needsRemoteDelete(node)) &&
+           this.hasPendingPush(node);
   }
 
   needsRemotePut (node: RSNode): boolean {
@@ -706,13 +776,26 @@ export class Sync {
   }
 
   private async taskUnderLease(path: string, owned: boolean): Promise<SyncTask> {
-    const revalidate = this.remoteChanges.delete(path);
-    return withCacheTransaction(this._sessionLocal, () => this._sessionLocal.getNodes([path]).then(async (nodes: RSNodes) => {
+    return this._sessionLocal.withLocalUpdate(() => this.doTaskLocked(path, owned));
+  }
+
+  private async doTaskLocked (path: string, owned: boolean): Promise<SyncTask> {
+    // The session may have ended while this task waited for the queue.
+    this.assertCurrentSession();
+
+    return this._sessionLocal.getNodes([path]).then(async (nodes: RSNodes) => {
       // The session may have been replaced while the cache lookup was in
       // flight; do not act on it against the replacement session.
       this.assertCurrentSession();
 
       const node = nodes[path];
+      // Without a lease, another tab sharing this cache may still be pushing
+      // this path; wait for it. `collectDiffTasks` picks the path up again once
+      // that push is done.
+      if (!owned && node && this.waitsForPendingPush(node)) {
+        return { action: undefined, path, promise: Promise.resolve(undefined), deferred: true };
+      }
+      const revalidate = this.remoteChanges.delete(path);
       if (node?.push) {
         const operation = node.push.operation;
         if (!owned || !operation?.owned || operation.version !== 1 || !operation.base || operation.destination !== this.destination() || operation.state === 'conflict') {
@@ -724,8 +807,8 @@ export class Sync {
         }
         operation.state = 'interrupted';
         await this._sessionLocal.setNodes(nodes);
-        const task = taskFor('get', path, this.rs.remote.get(path));
-        task.operationId = operation.id; task.recovering = true;
+        const task = taskFor('get', path, this.rs.remote.get(path), node.push);
+        task.recovering = true;
         return task;
       }
       if (revalidate) {
@@ -765,36 +848,35 @@ export class Sync {
             options = { ifNoneMatch: '*' };
           }
 
-          const task = taskFor('put', path,
+          return taskFor('put', path,
             this.rs.remote.put(
               path,
               node.push.body as XMLHttpRequestBodyInit,
               node.push.contentType,
               options
-            )
+            ),
+            { ...node.push, baseRevision: node.common?.revision }
           );
-          task.operationId = node.push.operation.id;
-          return task;
         });
       }
       // Push DELETE:
       else if (this.needsRemoteDelete(node)) {
-        if (!hasCommonRevision(node)) { return taskFor('get', path, this.rs.remote.get(path)); }
+        if (!hasCommonRevision(node)) {
+          // Ascertain current common or remote revision first. This is not a
+          // push, so leave no push marker for other tabs to wait on.
+          return taskFor('get', path, this.rs.remote.get(path));
+        }
+
         node.push = { body: false, timestamp: this.now() };
         node.push.operation = { version: 1, id: nextOperationId(), destination: this.destination(), base: deepClone(node.common || {}), owned, state: 'pending' };
 
         return this._sessionLocal.setNodes(this.flush(nodes)).then(() => {
           this.assertCurrentSession();
 
-          if (hasCommonRevision(node)) {
-            const task = taskFor('delete', path,
-              this.rs.remote.delete(path, { ifMatch: node.common.revision })
-            );
-            task.operationId = node.push.operation.id;
-            return task;
-          } else { // Ascertain current common or remote revision first
-            return taskFor('get', path, this.rs.remote.get(path));
-          }
+          return taskFor('delete', path,
+            this.rs.remote.delete(path, { ifMatch: node.common.revision }),
+            { ...node.push, baseRevision: node.common?.revision }
+          );
         });
       }
       // Conditional refresh:
@@ -806,7 +888,7 @@ export class Sync {
       else {
         return taskFor('get', path, this.rs.remote.get(path));
       }
-    }));
+    });
   }
 
   /**
@@ -819,17 +901,17 @@ export class Sync {
 
       if (node.common.itemsMap) {
         for (const itemName in node.common.itemsMap) {
-          if (!node.local.itemsMap[itemName]) {
+          if (!hasOwn(node.local.itemsMap, itemName) || !node.local.itemsMap[itemName]) {
             // Indicates the node is either newly being fetched, or
             // has been deleted locally (whether or not leading to
             // conflict); before listing it in local listings, check
             // if a local deletion exists.
-            node.local.itemsMap[itemName] = false;
+            setOwn(node.local.itemsMap, itemName, false);
           }
         }
 
         for (const itemName in node.local.itemsMap) {
-          if (!node.common.itemsMap[itemName]) {
+          if (!hasOwn(node.common.itemsMap, itemName) || !node.common.itemsMap[itemName]) {
             // When an item appears in a folder's local itemsMap, but
             // not in remote/common, it may or may not have been
             // changed or deleted locally. The local itemsMap may
@@ -972,16 +1054,78 @@ export class Sync {
   }
 
   async updateCommonTimestamp (path: string, revision: string): Promise<void> {
-    return this._sessionLocal.getNodes([path]).then((nodes: RSNodes) => {
-      this.assertCurrentSession();
+    const nodes = await this._sessionLocal.getNodes([path]);
+    this.assertCurrentSession();
 
-      if (nodes[path] &&
-          nodes[path].common &&
-          nodes[path].common.revision === revision) {
-        nodes[path].common.timestamp = this.now();
+    if (nodes[path] &&
+        nodes[path].common &&
+        nodes[path].common.revision === revision) {
+      nodes[path].common.timestamp = this.now();
+    }
+
+    // An uncached node says nothing about its visibility; leave listings alone.
+    if (nodes[path]) {
+      await this.updateParentListings(path, nodes[path]);
+      this.assertCurrentSession();
+    }
+    await this._sessionLocal.setNodes(this.flush(nodes));
+  }
+
+  /**
+   * Make merged children visible through every cached ancestor listing.
+   * Folder entries must reflect visible descendants, not just a remote GET:
+   * their local map may still contain deletions or unfetched children.
+   */
+  private async updateParentListings (path: string, node: RSNode): Promise<void> {
+    const paths = pathsFromRoot(path);
+    if (paths.length === 1) { return; }
+
+    const nodes = await this._sessionLocal.getNodes(paths.slice(1));
+    this.assertCurrentSession();
+    const changedNodes: RSNodes = {};
+    let childVisible = isLocallyVisible(node);
+    // Whether the child's visibility was read from its own listing. A folder
+    // that is uncached, or cached without a listing yet, may still hold
+    // unfetched items, so it is never removed.
+    let childKnown = !node || isDocument(path) || hasListing(node);
+
+    for (let i = 1; i < paths.length; i++) {
+      const parentNode = nodes[paths[i]];
+      // Uncached intermediate folders do not hide a known visible descendant.
+      if (!parentNode) {
+        childKnown = false;
+        continue;
       }
-      return this._sessionLocal.setNodes(this.flush(nodes));
-    });
+
+      const childPath = paths[i - 1];
+      const itemName = childPath.substring(paths[i].length);
+      if (parentNode.local?.itemsMap) {
+        let changed = false;
+
+        if (childVisible) {
+          if (!hasOwn(parentNode.local.itemsMap, itemName) || parentNode.local.itemsMap[itemName] !== true) {
+            setOwn(parentNode.local.itemsMap, itemName, true);
+            changed = true;
+          }
+        } else if (childKnown && hasOwn(parentNode.local.itemsMap, itemName) && parentNode.local.itemsMap[itemName]) {
+          delete parentNode.local.itemsMap[itemName];
+          changed = true;
+        }
+
+        if (equal(parentNode.local.itemsMap, parentNode.common.itemsMap)) {
+          delete parentNode.local;
+          changed = true;
+        }
+
+        if (changed) {
+          changedNodes[paths[i]] = parentNode;
+        }
+      }
+      childVisible = isLocallyVisible(parentNode);
+      childKnown = hasListing(parentNode);
+    }
+
+    await this._sessionLocal.setNodes(this.flush(changedNodes));
   }
 
   /**
@@ -1043,7 +1187,7 @@ export class Sync {
         if (changedNodes[nodePath] && meta[nodePath]['Content-Length']) {
           changedNodes[nodePath].remote.contentLength = meta[nodePath]['Content-Length'];
         }
-      } else if (missingChildren[nodePath.substring(path.length)] && node && node.common) {
+      } else if (hasOwn(missingChildren, nodePath.substring(path.length)) && node && node.common) {
         if (node.common.itemsMap) {
           for (const commonItem in node.common.itemsMap) {
             recurse[nodePath+commonItem] = true;
@@ -1135,21 +1279,9 @@ export class Sync {
    * Complete a successful GET request
    */
   async completeFetch (path: string, bodyOrItemsMap: RSItem["body"], contentType: string, revision: string): Promise<any> {
-    let paths: string[];
-    let parentPath: string;
-    const pathsFromRootArr = pathsFromRoot(path);
-
-    if (isFolder(path)) {
-      paths = [path];
-    } else {
-      parentPath = pathsFromRootArr[1];
-      paths = [path, parentPath];
-    }
-
-    const nodes = await this._sessionLocal.getNodes(paths);
+    const nodes = await this._sessionLocal.getNodes([path]);
     this.assertCurrentSession();
 
-    const parentNode: RSNode = nodes[parentPath];
     const missingChildren = {};
     let node: RSNode = nodes[path];
     let itemName: string;
@@ -1157,8 +1289,8 @@ export class Sync {
     function collectMissingChildren (folder): void {
       if (folder && folder.itemsMap) {
         for (itemName in folder.itemsMap) {
-          if (!bodyOrItemsMap[itemName]) {
-            missingChildren[itemName] = true;
+          if (!hasOwn(bodyOrItemsMap as object, itemName) || !bodyOrItemsMap[itemName]) {
+            setOwn(missingChildren, itemName, true);
           }
         }
       }
@@ -1182,29 +1314,11 @@ export class Sync {
 
       node.remote.itemsMap = {};
       for (itemName in bodyOrItemsMap as RSItem["itemsMap"]) {
-        node.remote.itemsMap[itemName] = true;
+        setOwn(node.remote.itemsMap, itemName, true);
       }
     } else {
       node.remote.body = bodyOrItemsMap;
       node.remote.contentType = contentType;
-
-      if (parentNode && parentNode.local && parentNode.local.itemsMap) {
-        itemName = path.substring(parentPath.length);
-
-        if (bodyOrItemsMap !== false) {
-          parentNode.local.itemsMap[itemName] = true;
-        } else {
-          if (parentNode.local.itemsMap[itemName]) {
-            // node is 404 on remote, can safely be removed from
-            // parent's local itemsMap now
-            delete parentNode.local.itemsMap[itemName];
-          }
-        }
-
-        if (equal(parentNode.local.itemsMap, parentNode.common.itemsMap)) {
-          delete parentNode.local;
-        }
-      }
     }
 
     nodes[path] = this.autoMerge(node);
@@ -1214,27 +1328,55 @@ export class Sync {
 
   /**
    * Handle successful PUT or DELETE request
+   *
+   * `sentPush` is the version the request actually sent. Another tab sharing
+   * the cache may have replaced `node.push` while the request was in flight,
+   * so the response must only apply to what was sent, and must leave a newer
+   * local edit and the other tab's push marker intact. If a newer version was
+   * recorded meanwhile (e.g. another tab's push completed after this one's
+   * marker expired), a success must not replace it.
    */
-  async completePush (path: string, action: "put" | "delete", conflict: boolean, revision: string, operationId?: string): Promise<void> {
+  async completePush (path: string, action: "put" | "delete", conflict: boolean, revision: string, sentPush?: SentPush): Promise<void> {
     const nodes = await this._sessionLocal.getNodes([path]);
     this.assertCurrentSession();
 
     const node = nodes[path];
+    const push = node?.push?.operation ? node.push : sentPush || node?.push;
 
-    if (operationId && node?.push?.operation?.id !== operationId) { return; }
-    if (node?.push?.operation && node.push.operation.id !== operationId) { return; }
+    // A tracked write is only ever acknowledged by its own response.
+    if (node?.push?.operation && node.push.operation.id !== sentPush?.operation?.id) { return; }
 
-    if (!node.push) {
+    if (!push) {
       this.stopped = true;
       throw new Error('completePush called but no push version!');
     }
+    // The node was removed (e.g. flushed after another tab's DELETE).
+    if (!node) { return; }
 
-    if (conflict) {
-      if (node.push.operation) {
-        node.push.operation.state = 'interrupted';
-        await this._sessionLocal.setNodes(nodes);
-        return;
-      }
+    if (conflict && node.push?.operation) {
+      // Read the remote version back before deciding what happens to it.
+      node.push.operation.state = 'interrupted';
+      await this._sessionLocal.setNodes(nodes);
+      return;
+    }
+
+    const ownsPush = !!node.push?.operation || isSamePush(node.push, push);
+    // Google Drive reports a PUT conflict as the literal `'conflict'`, not the
+    // current revision. Without a usable revision, a conflict cannot be shown
+    // to be stale: the cached `common` may be the revision this request just
+    // conflicted with, so handle it as a live conflict instead.
+    const conflictRevisionKnown = !!revision && revision !== 'conflict';
+    const superseded = !!sentPush && 'baseRevision' in sentPush &&
+                       node.common?.revision !== sentPush.baseRevision &&
+                       node.common?.revision !== revision &&
+                       (!conflict || conflictRevisionKnown);
+
+    if (superseded) {
+      // A newer version was recorded while this request was in flight; keep
+      // it. Any remaining local change was made after that version, since its
+      // push only completed for the then-current local change, so keep it too.
+      if (ownsPush) { delete node.push; }
+    } else if (conflict) {
       log('[Sync] We have a conflict');
 
       if (!node.remote || node.remote.revision !== revision) {
@@ -1242,8 +1384,8 @@ export class Sync {
           revision:  revision || 'conflict',
           timestamp: this.now()
         };
-        delete node.push;
       }
+      if (ownsPush) { delete node.push; }
 
       nodes[path] = this.autoMerge(node);
     } else {
@@ -1253,22 +1395,19 @@ export class Sync {
       };
 
       if (action === 'put') {
-        node.common.body = node.push.body;
-        node.common.contentType = node.push.contentType;
+        node.common.body = push.body;
+        node.common.contentType = push.contentType;
 
-        if (node.local && equal(node.local.body, node.push.body) &&
-            equalContentTypes(node.local.contentType, node.push.contentType)) {
+        if (node.local && equal(node.local.body, push.body) &&
+            equalContentTypes(node.local.contentType, push.contentType)) {
           delete node.local;
         }
-
-        delete node.push;
-      } else if (action === 'delete') {
-        if (!node.local || node.local.body === false) { // No new local changes since push; flush it.
-          nodes[path] = undefined;
-        } else {
-          delete node.push;
-        }
+      } else if (action === 'delete' && (!node.local || node.local.body === false)) {
+        // No new local changes since push; flush it.
+        nodes[path] = undefined;
       }
+
+      if (nodes[path] && ownsPush) { delete node.push; }
     }
 
     if (!conflict && nodes[path]?.remote) {
@@ -1281,14 +1420,24 @@ export class Sync {
   }
 
   /**
-   * Remove push item from cached nodes that failed to sync
+   * Mark the push that failed to sync as interrupted, or remove it if it is
+   * not tracked as an operation. Only applies if `sentPush` is still the cached
+   * push, so a failure does not clear another tab's in-flight push.
    */
-  async dealWithFailure (path: string, operationId?: string): Promise<void> {
+  async dealWithFailure (path: string, sentPush?: SentPush): Promise<void> {
+    if (!sentPush) { return; }
     const nodes = await this._sessionLocal.getNodes([path]);
     this.assertCurrentSession();
 
-    if (operationId && nodes[path]?.push?.operation?.id === operationId) {
-      nodes[path].push.operation.state = 'interrupted';
+    const push = nodes[path]?.push;
+    if (push?.operation) {
+      // The request may have reached the server, so its outcome is unknown.
+      if (push.operation.id !== sentPush.operation?.id) { return; }
+      push.operation.state = 'interrupted';
+      return this._sessionLocal.setNodes(this.flush(nodes));
+    }
+    if (isSamePush(push, sentPush)) {
+      delete nodes[path].push;
       return this._sessionLocal.setNodes(this.flush(nodes));
     }
   }
@@ -1337,6 +1486,8 @@ export class Sync {
 
     if (status.changed) {
       const data = await this.completeFetch(path, bodyOrItemsMap, contentType, revision);
+      // Keep the merged node even if the cache's FLUSH strategy removes it.
+      const node: RSNode = data.toBeSaved[path];
 
       if (isFolder(path)) {
         if (this.corruptServerItemsMap(bodyOrItemsMap)) {
@@ -1348,6 +1499,7 @@ export class Sync {
         this.assertCurrentSession();
         await this._sessionLocal.setNodes(this.flush(data.toBeSaved));
       }
+      await this.updateParentListings(path, node);
     } else {
       await this.updateCommonTimestamp(path, revision);
     }
@@ -1357,13 +1509,25 @@ export class Sync {
   /**
    * Handle response of executed request
    */
-  async handleResponse (path: string, action: SyncTask["action"], r: RemoteResponse, operationId?: string, recovering: boolean = false): Promise<boolean> {
+  async handleResponse (path: string, action: SyncTask["action"], r: RemoteResponse, sentPush?: SentPush, recovering: boolean = false): Promise<boolean> {
     this.assertCurrentSession();
 
+    return this._sessionLocal.withLocalUpdate(() => this.handleResponseLocked(path, action, r, sentPush, recovering));
+  }
+
+  private async handleResponseLocked (path: string, action: SyncTask["action"], r: RemoteResponse, sentPush: SentPush | undefined, recovering: boolean): Promise<boolean> {
+    // The session may have ended while this response waited for the queue.
+    this.assertCurrentSession();
+
+    const operationId = sentPush?.operation?.id;
     if (operationId) {
       const node = (await this._sessionLocal.getNodes([path]))[path];
       this.assertCurrentSession();
-      if (node?.push?.operation?.id !== operationId || node.push.operation.destination !== this.destination()) { return true; }
+      const current = node?.push?.operation;
+      // Another tracked write took over, or this one went to another storage.
+      if (current && (current.id !== operationId || current.destination !== this.destination())) { return true; }
+      // Nothing is left to recover.
+      if (!current && recovering) { return true; }
     }
 
     const status = this.interpretStatus(r.statusCode);
@@ -1377,7 +1541,7 @@ export class Sync {
       if (action === 'get') {
         return this.handleGetResponse(path, status, r.body, r.contentType, r.revision);
       } else if (action === 'put' || action === 'delete') {
-        return this.completePush(path, action, status.conflict, r.revision, operationId).then(function () {
+        return this.completePush(path, action, status.conflict, r.revision, sentPush).then(function () {
           return true;
         });
       } else {
@@ -1394,7 +1558,7 @@ export class Sync {
         error = new Error('HTTP response code ' + status.statusCode + ' received.');
       }
 
-      return this.dealWithFailure(path, operationId).then(() => {
+      return this.dealWithFailure(path, sentPush).then(() => {
         this.rs._emit('error', error);
         throw error;
       });
@@ -1457,7 +1621,7 @@ export class Sync {
       return;
     }
 
-    if (task.action === undefined) {
+    if (task.action === undefined && !task.deferred) {
       task.releaseLease?.();
       delete this._running[task.path];
       return;
@@ -1490,8 +1654,13 @@ export class Sync {
     }
 
     try {
-      const completed = await withCacheTransaction(this._sessionLocal, () =>
-        this.handleResponse(task.path, task.action, res, task.operationId, task.recovering));
+      const completed = task.deferred ||
+        await this.handleResponse(task.path, task.action, res, task.push, task.recovering);
+      // The session may have been replaced during the final cache write.
+      if (!this.isCurrentSession()) {
+        this.discardStaleTask(task);
+        return;
+      }
       this.finishSuccessfulTask(task, completed);
     } catch (err) {
       // A `SessionEndedError` means the session changed after the check above

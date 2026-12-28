@@ -2,7 +2,7 @@ import "mocha";
 import { expect } from "chai";
 import IndexedDB from "../../build/indexeddb.js";
 import LocalStorage from "../../build/localstorage.js";
-import { withCacheTransaction } from "../../build/cache-transaction.js";
+import InMemoryStorage from "../../build/inmemorystorage.js";
 
 function manualDatabase() {
   const rows = new Map();
@@ -164,10 +164,10 @@ describe("cache durability", () => {
   });
 
   it("keeps isolated cache transactions usable without browser locks, including after rejection", async () => {
-    const cache = {};
+    const cache = new InMemoryStorage();
     const events = [];
-    const failed = withCacheTransaction(cache, async () => { events.push("first"); throw new Error("failed"); }).catch(error => error);
-    const next = withCacheTransaction(cache, async () => { events.push("second"); return "done"; });
+    const failed = cache.withLocalUpdate(async () => { events.push("first"); throw new Error("failed"); }).catch(error => error);
+    const next = cache.withLocalUpdate(async () => { events.push("second"); return "done"; });
     expect(await failed).to.be.instanceOf(Error);
     expect(await next).to.equal("done");
     expect(events).to.deep.equal(["first", "second"]);
@@ -177,11 +177,11 @@ describe("cache durability", () => {
     const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
     Object.defineProperty(globalThis, "navigator", { configurable: true, value: undefined });
     try {
-      const cache = { sharedCacheId: "persistent-without-locks" };
+      const cache = new LocalStorage();
       let release;
       let nextStarted = false;
-      const first = withCacheTransaction(cache, () => new Promise(resolve => { release = resolve; }));
-      const second = withCacheTransaction(cache, async () => { nextStarted = true; });
+      const first = cache.withLocalUpdate(() => new Promise(resolve => { release = resolve; }));
+      const second = cache.withLocalUpdate(async () => { nextStarted = true; });
       await microtasks();
       expect(nextStarted).to.equal(false);
       release();

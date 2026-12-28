@@ -24,8 +24,8 @@ describe('interrupted write candidate lifecycle', function() {
     const node = { path, common: { body: 'base', contentType: type, revision: 'base-revision' },
       local: { body: 'latest local', contentType: type }, push: { body: 'new operation', contentType: type, operation: operation('new') } };
     await rs.local.setNodes({ [path]: node });
-    await rs.sync.handleResponse(path, 'put', { statusCode: 201, revision: 'old-ack' }, 'old');
-    await rs.sync.handleResponse(path, 'put', { statusCode: 500 }, 'old');
+    await rs.sync.handleResponse(path, 'put', { statusCode: 201, revision: 'old-ack' }, { operation: { id: 'old' } });
+    await rs.sync.handleResponse(path, 'put', { statusCode: 500 }, { operation: { id: 'old' } });
     expect((await rs.local.getNodes([path]))[path]).to.deep.equal(node);
     expect(events).to.deep.equal([]);
   });
@@ -34,7 +34,7 @@ describe('interrupted write candidate lifecycle', function() {
     const { rs, operation } = fixture();
     await rs.local.setNodes({ [path]: { path, common: { body: 'base', contentType: type },
       local: { body: 'newer', contentType: type }, push: { body: 'sent', contentType: type, operation: operation() } } });
-    await rs.sync.handleResponse(path, 'put', { statusCode: 204, revision: 'sent-revision' }, 'current');
+    await rs.sync.handleResponse(path, 'put', { statusCode: 204, revision: 'sent-revision' }, { operation: { id: 'current' } });
     const node = (await rs.local.getNodes([path]))[path];
     expect(node.common).to.include({ body: 'sent', revision: 'sent-revision' });
     expect(node.local.body).to.equal('newer'); expect(node.push).to.equal(undefined);
