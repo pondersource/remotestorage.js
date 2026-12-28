@@ -437,10 +437,47 @@ describe('Google Drive backend reliability', () => {
       file('personal/name'), file('duplicate'), file('duplicate'),
       folder('remotestorage', 'older-mapping'), folder('remotestorage', 'legacy-mapping')
     ] }));
-    const warning = sinon.stub(console, 'warn');
     expect(await drive._getFileId('/remotestorage/')).to.equal('legacy-mapping');
     expect(drive._fileIdCache.get('/personal/name')).to.equal(undefined);
-    expect(warning.calledOnce).to.equal(true);
+  });
+
+  describe('two folders with the same name', () => {
+    beforeEach(() => {
+      const children = {
+        root: [folder('remotestorage', 'app')],
+        app: [folder('notes', 'newer'), folder('notes', 'older')],
+        newer: [{ ...file('both', 'hidden'), id: 'hidden-id' }, file('only-newer'), folder('sub', 'sub-newer')],
+        older: [{ ...file('both', 'visible'), id: 'visible-id' }, file('only-older'), folder('sub', 'sub-older')],
+        'sub-newer': [file('deep-newer')],
+        'sub-older': [file('deep-older')]
+      };
+      request.callsFake(async (method, url) => {
+        if (method === 'DELETE') {
+          const id = decodeURIComponent(url.split('/').pop());
+          for (const name in children) { children[name] = children[name].filter(item => item.id !== id); }
+          return response({}, 204);
+        }
+        const parent = /q='(.+?)' in parents/.exec(decodeURIComponent(url));
+        return response(parent ? { items: children[parent[1]] } : file('both', 'visible'));
+      });
+    });
+
+    it('lists the contents of both, at every level', async () => {
+      const { body } = await drive.get('/notes/');
+      expect(Object.keys(body).sort()).to.deep.equal(['both', 'only-newer', 'only-older', 'sub/']);
+      expect(body.both.ETag).to.equal('visible');
+      expect(Object.keys((await drive.get('/notes/sub/')).body).sort()).to.deep.equal(['deep-newer', 'deep-older']);
+    });
+
+    it('does not bring back the hidden copy of a file after a deletion', async () => {
+      expect(await drive.delete('/notes/both')).to.deep.equal({ statusCode: 200 });
+      expect((await drive.get('/notes/')).body).to.not.have.property('both');
+    });
+
+    it('keeps both copies when the version to delete is outdated', async () => {
+      expect((await drive.delete('/notes/both', { ifMatch: 'outdated' })).statusCode).to.equal(412);
+      expect(request.calledWith('DELETE')).to.equal(false);
+    });
   });
 
   it('preserves legacy module directory selection without blocking other modules', async () => {
@@ -448,7 +485,6 @@ describe('Google Drive backend reliability', () => {
     request.resolves(response({ items: [
       folder('inbox', 'duplicate-id'), folder('bookmarks'), folder('inbox', 'legacy-id')
     ] }));
-    sinon.stub(console, 'warn');
     expect(await drive._getFileId('/remotestorage/bookmarks/')).to.equal('bookmarks');
     expect(await drive._getFileId('/remotestorage/inbox/')).to.equal('legacy-id');
   });
@@ -604,8 +640,14 @@ describe('Google Drive backend reliability', () => {
     await Promise.resolve();
     request.onThirdCall().resolves(response({ changes: [{ fileId: 'a' }], newStartPageToken: 'end' }));
     await drive.prepareSync();
-    pending.resolve(response({ items: [file('old')] }));
-    expect((await rejection(writing)).message).to.include('changed during listing');
+    const update = sinon.stub(drive, '_updateFile').resolves(response(file('old', 'updated')));
+    request.callsFake(async (method, url) => {
+      if (url.includes('/changes')) { return response({ changes: [], newStartPageToken: 'later' }); }
+      return response({ items: url.includes('root') ? [folder('remotestorage')] : url.includes('remotestorage') ? [folder('notes')] : [file('old')] });
+    });
+    pending.resolve(response({ items: [] }));
+    expect(await writing).to.include({ statusCode: 200, revision: 'updated' });
+    expect(update.calledOnceWith('old')).to.equal(true);
     expect(create.called).to.equal(false);
   });
 
