@@ -121,6 +121,13 @@ abstract class CachingLayer {
   // of the behavior are. -slvrbckt (+1 -les)
   private _localUpdates: Promise<void> = Promise.resolve();
 
+  /**
+   * The last revision this page saw of documents that the FLUSH strategy
+   * removed from the cache. Without it, a later change would look like a new
+   * document, and the storage would refuse it.
+   * @internal
+   */
+  readonly flushedRevisions = new Map<string, string>();
 
   /**
    * Serialize local read–modify–write operations, including sync reconciliation.
@@ -235,26 +242,45 @@ abstract class CachingLayer {
     } else {
       return this.getNodes([path])
         .then((objs) => {
-          const item: RSItem = getLatest(objs[path]);
-
-          if (item) {
-            if (isFolder(path)) {
-              for (const i in item.itemsMap) {
-                if (hasOwn(item.itemsMap, i) && item.itemsMap[i] === false) {
-                  delete item.itemsMap[i];
-                }
-              }
-            }
-            return {
-              statusCode: 200,
-              body: item.body !== undefined && item.body !== false ? item.body : item.itemsMap,
-              contentType: stripLegacyCharsetBinary(item.contentType || null)
-            };
-          } else {
-            return {statusCode: 404};
-          }
+          return this.nodeResponse(objs[path]);
         });
     }
+  }
+
+  /**
+   * What reading this node returns to the app.
+   * @internal
+   */
+  nodeResponse (node: RSNode | undefined): QueuedRequestResponse {
+    const item: RSItem = getLatest(node);
+
+    if (item) {
+      if (isFolder(node.path)) {
+        for (const i in item.itemsMap) {
+          if (hasOwn(item.itemsMap, i) && item.itemsMap[i] === false) {
+            delete item.itemsMap[i];
+          }
+        }
+      }
+      return {
+        statusCode: 200,
+        body: item.body !== undefined && item.body !== false ? item.body : item.itemsMap,
+        contentType: stripLegacyCharsetBinary(item.contentType || null)
+      };
+    } else {
+      return {statusCode: 404};
+    }
+  }
+
+  /** A node for a document that is not in the cache, based on the version this page last saw. */
+  private _makeDocumentNode (path: string): RSNode {
+    const node = makeNode(path);
+    const revision = this.flushedRevisions.get(path);
+    if (revision) {
+      node.common.revision = revision;
+      this.flushedRevisions.delete(path);
+    }
+    return node;
   }
 
   /**
@@ -281,7 +307,7 @@ abstract class CachingLayer {
   async put (path: string, body: string | ArrayBuffer | ArrayBufferView, contentType: string): Promise<QueuedRequestResponse> {
     const paths = pathsFromRoot(path);
 
-    function _processNodes(nodePaths: string[], nodes: RSNodes): RSNodes {
+    const _processNodes = (nodePaths: string[], nodes: RSNodes): RSNodes => {
       try {
         for (let i = 0, len = nodePaths.length; i < len; i++) {
           const nodePath = nodePaths[i];
@@ -289,7 +315,7 @@ abstract class CachingLayer {
           let previous: RSItem;
 
           if (!node) {
-            nodes[nodePath] = node = makeNode(nodePath);
+            nodes[nodePath] = node = i === 0 ? this._makeDocumentNode(nodePath) : makeNode(nodePath);
           }
 
           // Document
@@ -313,7 +339,7 @@ abstract class CachingLayer {
         log('[Cachinglayer] Error during PUT', nodes, e);
         throw e;
       }
-    }
+    };
 
     return this._updateNodes(paths, _processNodes);
   }
@@ -321,11 +347,17 @@ abstract class CachingLayer {
   async delete (path: string, remoteConnected: boolean): Promise<QueuedRequestResponse> {
     const paths = pathsFromRoot(path);
 
-    return this._updateNodes(paths, function (nodePaths, nodes) {
+    return this._updateNodes(paths, (nodePaths, nodes) => {
       for (let i = 0, len = nodePaths.length; i < len; i++) {
         const nodePath = nodePaths[i];
-        const node = nodes[nodePath];
+        let node = nodes[nodePath];
         let previous;
+
+        if (!node && i === 0 && remoteConnected && this.flushedRevisions.has(nodePath)) {
+          nodes[nodePath] = node = this._makeDocumentNode(nodePath);
+        }
+        // A folder that is not in the cache may still contain other items.
+        if (!node && i > 0) { break; }
 
         if (!node) {
           console.error('Cannot delete non-existing node ' + nodePath);

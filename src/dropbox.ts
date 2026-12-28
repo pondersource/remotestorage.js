@@ -12,6 +12,7 @@ import {
   getTextFromArrayBuffer,
   localStorageAvailable,
   generateCodeVerifier,
+  parseJSON
 } from './util';
 import {requestWithTimeout, isArrayBufferView, retryAfterMs} from "./requests";
 import {Remote, RemoteBase, RemoteResponse, RemoteSettings} from "./remote";
@@ -479,7 +480,7 @@ class Dropbox extends RemoteBase implements Remote {
           // Preserve JSON text for Sync's acknowledged-body comparison. Keep
           // the existing MIME guess; BaseClient.getObject performs parsing.
           try {
-            JSON.parse(body);
+            parseJSON(body);
             mime = 'application/json; charset=UTF-8';
           } catch(e) {
             //Failed parsing Json, assume it is something else then

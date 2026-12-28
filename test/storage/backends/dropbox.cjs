@@ -1,6 +1,5 @@
 const { randomUUID } = require('node:crypto');
 const { DropboxFake } = require('../servers/dropbox-fake.cjs');
-const { sharedBugsExcept } = require('../known-bugs.cjs');
 
 const providers = ['https://api.dropboxapi.com/', 'https://content.dropboxapi.com/', 'https://www.dropbox.com/'];
 const writes = ['/2/files/upload', '/2/files/delete', '/2/files/delete_v2'];
@@ -47,7 +46,6 @@ module.exports = {
   rewrite: (url, { origin }) => origin + '/' + url.slice(provider(url).length),
 
   known: {
-    ...sharedBugsExcept('name with a JavaScript object property'),
     'content type with parameters': noType,
     'plain text keeps its type, also when it contains JSON': noType,
     'names that differ only in capitals': 'To Dropbox, Readme.txt and readme.txt are the same file.',

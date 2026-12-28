@@ -140,6 +140,11 @@ describe('Solid backend', () => {
       });
     }
 
+    it('keeps a byte order mark in text', async () => {
+      fetchStub.resolves(response('\ufeffhello', 200, { 'Content-Type': 'text/plain', ETag: '"r"' }));
+      expect((await solid.get('/file')).body).to.equal('\ufeffhello');
+    });
+
     it('uses binary data when Content-Type is absent', async () => {
       fetchStub.resolves(response(new Uint8Array([255]), 200, { ETag: '"r"' }));
       const result = await solid.get('/file');

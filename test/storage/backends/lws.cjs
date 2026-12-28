@@ -4,7 +4,6 @@ const { mkdtemp, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { startProcess } = require('../servers.cjs');
-const { sharedBugsExcept } = require('../known-bugs.cjs');
 
 // The same checkout, patches and build as test/fixtures/lws-server/README.md describes.
 const checkout = resolve(process.env.LWS_SERVER_DIR || join(__dirname, '../../../.lws-server'));
@@ -84,8 +83,6 @@ const backend = module.exports = {
   isStorage: (url, { origin }) => url.startsWith(origin + '/'),
 
   known: {
-    // The LWS listing is an object without a prototype, so it keeps __proto__.
-    ...sharedBugsExcept('name with a JavaScript object property'),
     'name with URL characters': refusedName,
     'name with text that looks percent-encoded': refusedName,
     'name with quotes, backslash and angle brackets': refusedName,

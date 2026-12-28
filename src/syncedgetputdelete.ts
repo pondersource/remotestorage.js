@@ -55,6 +55,12 @@ const SyncedGetPutDelete = {
       }
       return response;
     }
+    // Without caching, rs.js knows no version of a file that it has not read
+    // yet, so there is nothing to compare with before deleting it.
+    if (this.local && remoteConnected && this.caching?.checkPath(path) === 'FLUSH' &&
+        !this.local.flushedRevisions.has(path) && !(await this.local.getNodes([path]))[path]) {
+      return SyncedGetPutDelete._wrapBusyDone.call(this, this.remote.delete(path));
+    }
     if (this.local) {
       return this.local.delete(path, remoteConnected);
     } else {

@@ -155,6 +155,8 @@ describe('OneDrive experimental backend', function() {
 
   it('preserves Unicode names, text, JSON, binary bytes and MIME types', async function() {
     expect(decodeName(encodeName('café: notes?.json'))).to.equal('café: notes?.json');
+    expect(decodeName(encodeName('\ufeffnotes'))).to.equal('\ufeffnotes');
+    expect(decodeRecord(JSON.parse(await encodeRecord('\ufeffhello', 'text/plain'))).body).to.equal('\ufeffhello');
     for (const [body, contentType, expected] of [
       ['hello 😀', 'text/plain;charset=utf-8', 'hello 😀'],
       ['{"title":"Café"}', 'application/json', '{"title":"Café"}'],

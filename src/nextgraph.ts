@@ -4,6 +4,7 @@ import type { NativeNextGraph } from './native-connection';
 import { RemoteBase, type Remote, type RemoteResponse, type RemoteSettings } from './remote';
 import type { RSItem } from './interfaces/rs_node';
 import type RemoteStorage from './remotestorage';
+import { setOwn } from './util';
 import { decodeRecord, encodeRecord, unbase64url, type OneDriveRecord } from './onedrive-format';
 import { readLedger, currentHeads, documentHeads, documentRevision, folderListing, lostRevision, validateDocumentPath, type DocumentRevision } from './document-ledger';
 import { NextGraphJournal, mergeJournalRecords } from './nextgraph-journal';
@@ -374,16 +375,16 @@ class NextGraph extends RemoteBase implements Remote {
     const records = this.records(path);
     if (path.endsWith('/')) {
       const items: Record<string, { ETag: string }> = {};
-      const revisions: Record<string, string[]> = {};
+      const revisions = new Map<string, string[]>();
       for (const file of new Set(records.map(record => record.path))) {
         if (!file.startsWith(path) || !this.rs.access.checkPathPermission(file, 'r')) { continue; }
         const [head] = currentHeads(documentHeads(records, file));
         if (head.deleted) { continue; }
         const rest = file.slice(path.length), slash = rest.indexOf('/');
         const name = slash < 0 ? rest : rest.slice(0, slash + 1);
-        (revisions[name] ||= []).push(head.id);
+        revisions.set(name, [...revisions.get(name) || [], head.id]);
       }
-      for (const [name, ids] of Object.entries(revisions)) { items[name] = { ETag: ids.sort().join(',') }; }
+      for (const [name, ids] of revisions) { setOwn(items, name, { ETag: ids.sort().join(',') }); }
       return path !== '/' && !Object.keys(items).length ? { statusCode: 404 } : folderListing(items, options);
     }
     const heads = currentHeads(documentHeads(records, path)), current = heads[0];

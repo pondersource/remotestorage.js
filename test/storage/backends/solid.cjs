@@ -1,12 +1,6 @@
 const { randomUUID } = require('node:crypto');
 const { join } = require('node:path');
 const { serverModule, startProcess } = require('../servers.cjs');
-const { sharedBugsExcept } = require('../known-bugs.cjs');
-
-// These pass here: rs.js builds the listing itself, and a notification lets it see
-// the other version before it uploads, so the upload is never refused.
-const stillBroken = sharedBugsExcept('name with a JavaScript object property', 'both edit the same file: the app hears about both versions',
-  'one deletes while the other edits: the edit is not lost silently');
 
 const password = 'storage-test-password';
 const settle = 30000;
@@ -109,7 +103,6 @@ module.exports = {
     !request.url().includes('/.notifications/'),
 
   known: {
-    ...stillBroken,
     'content type with parameters': 'Community Solid Server 7.3.1 drops the quotes around parameter values.',
     'ten folders deep, and gone after deleting the only file': 'rs.js watches at most ' +
       '8 paths on a pod, so a deletion this deep takes a minute to arrive.'

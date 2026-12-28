@@ -300,44 +300,33 @@ export const stripLegacyCharsetBinary = (mimeType: string | null): string | null
 };
 
 /**
- * Read data from an ArrayBuffer and return it as a string
- * @param {ArrayBuffer} arrayBuffer
- * @param {string} encoding
- * @returns {Promise} Resolves with a string containing the data
+ * Read text from bytes, including its byte order mark if it has one, so that
+ * storing the text again gives the same bytes. Browsers leave the mark out by
+ * default. As in browsers, the mark overrules the given encoding.
  */
-export const getTextFromArrayBuffer = (arrayBuffer: ArrayBuffer, encoding): Promise<string | ArrayBuffer> => {
-  return new Promise((resolve/*, reject*/) => {
-    if (typeof Blob === 'undefined' || typeof FileReader === 'undefined') {
-      const buffer = Buffer.from(arrayBuffer);
-      resolve(buffer.toString(encoding));
-    } else {
-      let blob;
-      const gc = globalContext as any;
-      // TODO fix as BlobBuilder is not available in all browsers
-      // @see https://developer.mozilla.org/en-US/docs/Web/API/BlobBuilder
-      gc.BlobBuilder = gc.BlobBuilder || gc.WebKitBlobBuilder;
-      if (typeof gc.BlobBuilder !== 'undefined') {
-        const bb = new gc.BlobBuilder();
-        bb.append(arrayBuffer);
-        blob = bb.getBlob();
-      } else {
-        blob = new Blob([arrayBuffer]);
-      }
+export const decodeText = (bytes: ArrayBuffer, encoding: string = 'utf-8'): string => {
+  const [first, second, third] = new Uint8Array(bytes);
+  if (first === 0xef && second === 0xbb && third === 0xbf) { encoding = 'utf-8'; }
+  else if (first === 0xff && second === 0xfe) { encoding = 'utf-16le'; }
+  else if (first === 0xfe && second === 0xff) { encoding = 'utf-16be'; }
 
-      const fileReader = new FileReader();
-      if (typeof fileReader.addEventListener === 'function') {
-        fileReader.addEventListener('loadend', function (evt) {
-          resolve(evt.target.result);
-        });
-      } else {
-        fileReader.onloadend = function (evt) {
-          resolve(evt.target.result);
-        };
-      }
-      fileReader.readAsText(blob, encoding);
-    }
-  });
+  let decoder: TextDecoder;
+  try {
+    decoder = new TextDecoder(encoding, { ignoreBOM: true });
+  } catch {
+    // The server named an encoding that doesn't exist
+    decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+  }
+  return decoder.decode(bytes);
 };
+
+/** Read text from bytes, see {@link decodeText}. */
+export const getTextFromArrayBuffer = async (arrayBuffer: ArrayBuffer, encoding: string): Promise<string> => {
+  return decodeText(arrayBuffer, encoding);
+};
+
+/** Parse a JSON document, which may start with a byte order mark. */
+export const parseJSON = (text: string): any => JSON.parse(text.replace(/^\uFEFF/, ''));
 
 /**
  * Encode string in base64

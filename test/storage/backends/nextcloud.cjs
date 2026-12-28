@@ -6,7 +6,6 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { promisify } = require('node:util');
 const { startProcess } = require('../servers.cjs');
-const { sharedBugsExcept } = require('../known-bugs.cjs');
 
 const directory = process.env.NEXTCLOUD_DIR || '';
 const server = join(directory, 'server');
@@ -17,7 +16,6 @@ const password = 'storage-test-password';
 const runGroup = 'trap "trap : TERM; kill -TERM 0; wait; exit" TERM; "$@" & wait';
 
 const known = {
-  ...sharedBugsExcept('name with a JavaScript object property'),
   'name with quotes, backslash and angle brackets': 'Nextcloud refuses a backslash in a file name.'
 };
 

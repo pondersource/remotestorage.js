@@ -40,7 +40,8 @@ import type RemoteStorage from './remotestorage';
  *   remote backend, plus their parent/ancestor folders up to the root (to
  *   make tree-based sync possible).
  * * `FLUSH` will only cache outgoing changes, and forget them as soon as
- *   they have been saved to remote successfully.
+ *   they have been saved to remote successfully. Nothing is kept for reading,
+ *   so reading needs a connection.
  **/
 export class Caching {
   pendingActivations: string[] = [];

@@ -1,6 +1,5 @@
 const { randomUUID } = require('node:crypto');
 const { startFake } = require('../servers/nextgraph-fake.cjs');
-const { sharedBugs } = require('../known-bugs.cjs');
 
 /**
  * NextGraph apps run in an iframe of the wallet page. The harness thinks that the page is
@@ -40,7 +39,6 @@ module.exports = {
   isStorage: (url, { origin }) => url.startsWith(origin + '/broker/'),
 
   known: {
-    ...sharedBugs,
     'name with quotes, backslash and angle brackets': 'The NextGraph backend refuses a backslash in a name, and rs.js reports that as a network error and keeps retrying.'
   }
 };

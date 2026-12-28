@@ -58,6 +58,27 @@ describe('util', () => {
     });
   });
 
+  describe('text decoding', () => {
+    const decode = (bytes, encoding) => util.decodeText(new Uint8Array(bytes).buffer, encoding);
+
+    it('keeps a byte order mark', async () => {
+      const text = '\ufeffone\r\ntwo \u{1f9d1}';
+      const bytes = new TextEncoder().encode(text).buffer;
+      expect(util.decodeText(bytes)).to.equal(text);
+      expect(await util.getTextFromArrayBuffer(bytes, 'UTF-8')).to.equal(text);
+    });
+    it('uses the given encoding, unless the byte order mark says otherwise', () => {
+      expect(decode([0xe9], 'iso-8859-1')).to.equal('é');
+      expect(decode([0xef, 0xbb, 0xbf, 0xc3, 0xa9], 'iso-8859-1')).to.equal('\ufeffé');
+      expect(decode([0xff, 0xfe, 0xe9, 0x00], 'utf-8')).to.equal('\ufeffé');
+      expect(decode([0xc3, 0xa9], 'no-such-encoding')).to.equal('é');
+    });
+    it('parses JSON that starts with a byte order mark', () => {
+      expect(util.parseJSON('\ufeff{"a":"\ufeff"}')).to.deep.equal({ a: '\ufeff' });
+      expect(() => util.parseJSON('\ufeff\ufeff{}')).to.throw(SyntaxError);
+    });
+  });
+
   describe('equality and cloning', () => {
     it('compares objects deeply', () => {
       const deepClone = util.deepClone;

@@ -1,5 +1,4 @@
 const { startOneDrive } = require('../servers/onedrive-fake.cjs');
-const { sharedBugsExcept } = require('../known-bugs.cjs');
 
 module.exports = {
   server: 'A fake of the Microsoft Graph and sign-in requests that rs.js makes (servers/onedrive-fake.cjs)',
@@ -31,7 +30,6 @@ module.exports = {
   rewrite: (url, { origin }) => origin + url.slice('https:/'.length),
 
   known: {
-    ...sharedBugsExcept('name with a JavaScript object property'),
     'name with quotes, backslash and angle brackets': 'rs.js refuses a backslash, although it encodes every name before OneDrive sees it.',
     'name with 180 characters': 'rs.js stores names in base64 and refuses more than 177 bytes, although OneDrive allows 255 characters.',
   }
