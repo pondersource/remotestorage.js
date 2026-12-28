@@ -482,6 +482,23 @@ test.describe('two browsers', () => {
     expect(await hearsConflict(first)).toMatchObject({ path: 'shared.txt', oldValue: { text: 'still working on it' } });
   });
 
+  test('both make the first write to an empty storage at the same moment', async ({ connect }) => {
+    const devices = [await connect(), await connect()];
+    await Promise.all(devices.map((device, number) => device.page.evaluate(async name => {
+      for (let i = 0; i < 3; i++) { await window.driver.store(name + '-' + i + '.txt', { text: 'from ' + name }); }
+    }, 'browser' + number)));
+    await Promise.all(devices.map(device => device.settle()));
+
+    const third = await connect();
+    for (const device of [...devices, third]) {
+      await expect.poll(async () => { await device.sync(); return (await device.call('list')).length; },
+        { message: 'every file should be listed', timeout: 30000 }).toBe(6);
+      await device.receives('browser0-2.txt', 'from browser0');
+      await device.receives('browser1-2.txt', 'from browser1');
+      expect(await device.events('conflicts')).toEqual([]);
+    }
+  });
+
   test('both create the same new file', async ({ connect }) => {
     const [first, second] = [await connect(), await connect()];
     await first.call('pause');

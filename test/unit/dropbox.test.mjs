@@ -15,6 +15,7 @@ import Dropbox from "../../build/dropbox.js";
 import InMemoryStorage from '../../build/inmemorystorage.js';
 import { RemoteStorage } from '../../build/remotestorage.js';
 import { Sync } from '../../build/sync.js';
+import WireClient from '../../build/wireclient.js';
 import {expectedPKCECodeChallenge} from "../helpers/expected-code-challenge.mjs";
 
 const SETTINGS_KEY = 'remotestorage:dropbox';
@@ -208,30 +209,100 @@ describe('Dropbox backend', () => {
       }
     });
 
-    it("hooks itself into sync cycle when activated", async () => {
-      // TODO: change the setup to be more like the real sequence of events
-      fetchMock.mock(
-        {name: 'postFolder', method: 'POST', url: FOLDER_URL},
-        {status: 200, body: JSON.stringify({entries: []})}
-      );
+    describe("remote changes", () => {
+      const CONTINUE_URL = 'https://api.dropboxapi.com/2/files/list_folder/continue';
+      const file = (name, rev) => ({'.tag': 'file', path_display: `/remotestorage/${name}`, rev});
+      const listing = (cursor, ...entries) => ({status: 200, body: JSON.stringify({cursor, entries, has_more: false})});
+      const askedCursors = () => fetchMock.calls(CONTINUE_URL).map(call => JSON.parse(call[1].body).cursor);
+      const nextEvent = name => new Promise(resolve => {
+        const handler = event => { rs.removeEventListener(name, handler); resolve(event); };
+        rs.on(name, handler);
+      });
 
-      const rs2 = new RemoteStorage();
-      rs2.setApiKeys({dropbox: 'swcj8jbc9i1jf1m'});   // an app would do this
-      rs2.backend = 'dropbox';
-      rs2.local = new InMemoryStorage();
-      rs2.sync = new Sync(rs2);
-      rs2.sync.sync = sinon.spy();
-      Dropbox._rs_init(rs2);
+      beforeEach(async () => {
+        await dropbox.connect();
+        rs.local = new InMemoryStorage();
+      });
 
-      const fetchDeltaSpy = sandbox.spy(rs2.dropbox, 'fetchDelta');
+      it("are fetched once in every sync cycle", async () => {
+        rs.sync = new Sync(rs);
+        sandbox.stub(rs.sync, 'collectTasks').resolves();
+        fetchMock.mock(FOLDER_URL, listing('c1', file('a', '1')));
+        fetchMock.mock(CONTINUE_URL, listing('c2', file('a', '2')));
 
-      rs2._emit('connected');
+        await rs.sync.sync();
+        expect(fetchMock.calls()).to.have.lengthOf(1);
+        expect(dropbox._revCache.get('/a')).to.equal('1');
 
-      expect(fetchDeltaSpy.callCount).to.equal(1);
+        await rs.sync.sync();
+        await rs.sync.sync();
+        expect(fetchMock.calls()).to.have.lengthOf(3);
+        expect(askedCursors()).to.deep.equal(['c1', 'c2']);
+        expect(dropbox._revCache.get('/a')).to.equal('2');
+      });
 
-      rs2.sync.sync();
+      it("are still fetched after disconnecting and connecting again, with a fresh listing", async () => {
+        const syncOnce = async () => {
+          rs.sync = new Sync(rs);
+          sandbox.stub(rs.sync, 'collectTasks').resolves();
+          await rs.sync.sync();
+        };
+        fetchMock.mock(FOLDER_URL, listing('c1', file('a', '1')));
+        fetchMock.mock(CONTINUE_URL, listing('c2'));
+        await nextEvent('features-loaded');
+        await syncOnce();
+        expect(fetchMock.calls()).to.have.lengthOf(1);
 
-      expect(fetchDeltaSpy.callCount).to.equal(2);
+        const loadedAgain = nextEvent('features-loaded');
+        rs.disconnect();
+        rs.stopSync();
+        await loadedAgain;
+        await syncOnce();
+        expect(rs.remote).to.be.an.instanceof(WireClient);
+        expect(fetchMock.calls()).to.have.lengthOf(1);
+
+        rs.stopSync();
+        rs._handlers['connected'] = [];
+        await rs.dropbox.configure({userAddress: USER_ADDRESS, token: ACCESS_TOKEN});
+        await rs.dropbox.connect();
+        await syncOnce();
+        await syncOnce();
+        expect(rs.dropbox).not.to.equal(dropbox);
+        expect(fetchMock.calls(FOLDER_URL)).to.have.lengthOf(2);
+        expect(askedCursors()).to.deep.equal(['c1']);
+      });
+
+      it("are listed from the start when Dropbox no longer accepts the cursor", async () => {
+        dropbox._fetchDeltaCursor = 'old';
+        fetchMock.mock(CONTINUE_URL, {status: 409, body: JSON.stringify({error_summary: 'reset/..', error: {'.tag': 'reset'}})});
+        fetchMock.mock(FOLDER_URL, listing('new', file('a', '5')));
+
+        await dropbox.prepareSync();
+        expect(dropbox._revCache.get('/a')).to.equal('5');
+        expect(dropbox._fetchDeltaCursor).to.equal('new');
+      });
+
+      it("do not replace the revision of a file that was written while they were fetched", async () => {
+        dropbox._fetchDeltaCursor = 'c1';
+        dropbox._revCache.set('/a', '1');
+        let answer;
+        fetchMock.once(CONTINUE_URL, new Promise(resolve => { answer = resolve; }));
+        fetchMock.mock(UPLOAD_URL, {status: 200, body: JSON.stringify({rev: '3'})});
+
+        const prepared = dropbox.prepareSync();
+        await dropbox.put('/a', 'mine', 'text/plain');
+        answer(listing('c2', file('a', '2'), file('b', '1')));
+        await prepared;
+        expect(dropbox._revCache.get('/a')).to.equal('3');
+        expect(dropbox._revCache.get('/b')).to.equal('1');
+
+        // The skipped change could have been newer, so the next cycle reads it again
+        fetchMock.once(CONTINUE_URL, listing('c3', file('a', '4'), file('b', '1')), {overwriteRoutes: true});
+        await dropbox.prepareSync();
+        expect(askedCursors()).to.deep.equal(['c1', 'c1']);
+        expect(dropbox._revCache.get('/a')).to.equal('4');
+        expect(dropbox._fetchDeltaCursor).to.equal('c3');
+      });
     });
   });
 
@@ -284,7 +355,7 @@ describe('Dropbox backend', () => {
       expect(saveStub.called).to.equal(false);
       expect(authorizeStub.called).to.equal(false);
       expect(rs.backend).to.equal('dropbox');
-      // hookIt(rs) calls hookRemote(rs) which redirects rs.remote to the dropbox
+      // hookRemote(rs) redirects rs.remote to the dropbox
       // instance; if that call is omitted, rs.remote stays as the WireClient default
       expect(rs.remote).to.equal(rs.dropbox);
     });
