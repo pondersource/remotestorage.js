@@ -1,3 +1,4 @@
+import type { NativeLWS } from './native-connection';
 import { RemoteBase } from './remote';
 import type { Remote, RemoteResponse, RemoteSettings } from './remote';
 import { discoverLWS } from './lws-discovery';
@@ -219,6 +220,16 @@ class LWS extends RemoteBase implements Remote {
       this.online = true;
       return response;
     } catch (error) { this.online = false; throw error; }
+  }
+
+  /** Access to the connected container, for data modules that store linked data in it. */
+  async getNativeConnection(): Promise<NativeLWS> {
+    if (!this.connected) { throw new Error('LWS is not connected.'); }
+    const generation = this.generation;
+    return { backend: 'lws', root: this.href, fetch: async (url, init) => {
+      if (generation !== this.generation) { throw new Error('LWS connection was closed.'); }
+      return this.send(String(url), init);
+    } };
   }
 
   private conditions(options: { ifMatch?: string; ifNoneMatch?: string }): Headers {

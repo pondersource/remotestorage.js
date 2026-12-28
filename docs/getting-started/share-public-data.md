@@ -42,6 +42,57 @@ see
 for how to convert it to a raw file URL, depending on your use case.
 :::
 
+## Reading what someone else shared
+
+Two people can use an app together while each keeps their data in their own
+storage. Each one writes only to their own storage, and reads the other
+person's document through its address:
+
+```js
+const { ok, reason } = remoteStorage.canShare();
+if (!ok) { showMessage(reason); return; }
+
+// Alice stores the document, and sends the address to Bob
+await publicClient.storeObject('game', 'games/42', game);
+const address = await publicClient.share('games/42');
+
+// Bob opens it, without needing an account on Alice's storage
+const shared = RemoteStorage.openShared(address);
+const file = await shared.get(); // undefined if there is no document (yet)
+
+// ... and follows the changes Alice makes
+const stop = shared.onChange(file => {
+  if (file) { showGame(validate(JSON.parse(file.data))); }
+}, { interval: 5000, onError: console.warn });
+```
+
+The address stays the same when the document is overwritten, so it only has to
+be exchanged once. Changes are found by checking regularly, not while the page
+is hidden, and less often while checks fail. If you show a message in
+`onError`, pass `onSuccess` too and remove the message there: it is called after
+every successful check, also when the document did not change.
+
+::: warning
+The document is written by someone else, who can put anything in it. Always
+validate it before using it, and never insert it into a page as HTML. Also ask
+the user before opening an address that arrived in a link.
+:::
+
+`openShared()` sends no cookies, tokens or referrer. The owner of the storage
+does see the IP address of whoever reads the document. Documents over 10 MB are
+refused, unless you pass a larger `maxSize` in bytes as an option.
+
+Which storage the *owner* of the document uses determines if this works. The
+reader can use any storage, or none.
+
+| Owner's storage | `canShare()` |
+| --- | --- |
+| remoteStorage | Yes. The document is uploaded by the next sync, so also when it was stored offline. |
+| Solid | Yes, if the pod lets the app make the document public. Storing it needs a connection. |
+| Dropbox, Google Drive | Not yet. `getItemURL()` gives a link for people to open, but reading those from another app has not been verified. |
+| LWS | Not yet. |
+| OneDrive, NextGraph, Atomic | No. Documents stay private. |
+
 ## Additional considerations
 
 Public documents can only be accessed by people or machines who know the URL.

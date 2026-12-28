@@ -1,12 +1,9 @@
 import { DocumentRevision, readLedger } from './document-ledger';
+import type { NativeAtomic, NativeAtomicResource } from './native-connection';
 
-interface AtomicResource {
-  subject: string;
-  error?: Error;
-  get(property: string): unknown;
+interface AtomicResource extends NativeAtomicResource {
   getSubjects(property: string): string[];
   hasClasses(subject: string): boolean;
-  save(): Promise<string>;
 }
 
 interface AtomicAgent {
@@ -26,7 +23,9 @@ export interface AtomicSDK {
     commitTransport(commit: object): Promise<object>;
   }) => {
     addResource(resource: AtomicResource): void;
-    newResource(options: { parent: string; propVals: Record<string, string> }): Promise<AtomicResource>;
+    /** Forget the copy in memory. The resource itself stays. */
+    evictResource(subject: string, notify: boolean): void;
+    newResource(options: { parent: string; isA?: string[]; propVals?: Record<string, unknown> }): Promise<AtomicResource>;
   };
   LoroLoader: { initializeLoro(): Promise<unknown> };
   agentSubjectFromPublicKey(key: string): { subject: string };
@@ -150,7 +149,62 @@ export async function atomicClient(sdk: AtomicSDK, connection: AtomicConnection,
 
   const title = 'Ponder Source documents v1 ' + namespace;
   let store: InstanceType<AtomicSDK['Store']>;
+
+  async function openStore() {
+    if (!store) {
+      await sdk.LoroLoader.initializeLoro();
+      store = new sdk.Store({ agent, serverUrl: node, noServer: true, requireOnlineWrites: true,
+        commitTransport: commit => client.postCommit(commit, new URL('/commit', node).href) });
+    }
+    return store;
+  }
+
+  async function queryPage(property: string, value: string, page: number, filters?: object[]) {
+    const query = new URL('/query', node);
+    query.search = new URLSearchParams({ drive, property, value, ...(filters ? { filters: JSON.stringify(filters) } : {}),
+      page_size: String(pageSize), current_page: String(page) }).toString();
+    const result = await read(query.href);
+    const ids = result.getSubjects(collections + 'members');
+    const count = result.get(collections + 'totalMembers');
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 ||
+        ids.length !== Math.min(pageSize, Math.max(0, count - page * pageSize))) {
+      return undefined;
+    }
+    return { ids, count };
+  }
+
+  const native: NativeAtomic = {
+    backend: 'atomic',
+    parent: drive,
+    store: {
+      async getResource(subject) {
+        // Always start from the server's copy. This store hears nothing from
+        // other devices, and may still hold an edit that failed to save.
+        const resource = await read(subject);
+        const opened = await openStore();
+        opened.evictResource(subject, false);
+        opened.addResource(resource);
+        return resource;
+      },
+      async newResource(options) {
+        const opened = await openStore();
+        opened.addResource(options.parent === drive ? await grant() : await read(options.parent));
+        return opened.newResource(options);
+      },
+      async query({ property, value }) {
+        const found = new Set<string>();
+        for (let page = 0; ; page++) {
+          const result = await queryPage(property, value, page);
+          if (!result) { throw new Error('Atomic returned an incomplete or changing list. Try again.'); }
+          result.ids.forEach(id => found.add(id));
+          if ((page + 1) * pageSize >= result.count) { return [...found]; }
+        }
+      }
+    }
+  };
+
   return {
+    native,
     grant,
     async readRevisions() {
       await grant();
@@ -158,18 +212,11 @@ export async function atomicClient(sdk: AtomicSDK, connection: AtomicConnection,
       const raw: Record<string, string> = Object.create(null);
       let total: number;
       for (let page = 0; ; page++) {
-        const query = new URL('/query', node);
-        query.search = new URLSearchParams({ drive, property: core + 'parent', value: drive,
-          filters: JSON.stringify([{ property: core + 'name', value: title }]),
-          page_size: String(pageSize), current_page: String(page) }).toString();
-        const result = await read(query.href);
-        const ids = result.getSubjects(collections + 'members');
-        const count = result.get(collections + 'totalMembers');
-        if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 ||
-            ids.length !== Math.min(pageSize, Math.max(0, count - page * pageSize)) ||
-            total !== undefined && total !== count) {
+        const result = await queryPage(core + 'parent', drive, page, [{ property: core + 'name', value: title }]);
+        if (!result || total !== undefined && total !== result.count) {
           throw new Error('Atomic returned incomplete or changing document history. Try again.');
         }
+        const { ids, count } = result;
         total = count;
         for (const id of ids) {
           if (atomicDrive(id) !== id || seen.has(id)) { throw new Error('Atomic returned inconsistent document history.'); }
@@ -190,13 +237,9 @@ export async function atomicClient(sdk: AtomicSDK, connection: AtomicConnection,
     },
     async append(revision: DocumentRevision) {
       const root = await grant();
-      if (!store) {
-        await sdk.LoroLoader.initializeLoro();
-        store = new sdk.Store({ agent, serverUrl: node, noServer: true, requireOnlineWrites: true,
-          commitTransport: commit => client.postCommit(commit, new URL('/commit', node).href) });
-      }
-      store.addResource(root);
-      const row = await store.newResource({ parent: drive, propVals: { [core + 'name']: title,
+      const opened = await openStore();
+      opened.addResource(root);
+      const row = await opened.newResource({ parent: drive, propVals: { [core + 'name']: title,
         [core + 'shortname']: revision.id, [core + 'description']: JSON.stringify(revision) } });
       if (await row.save() !== 'persisted') { throw new Error('Atomic did not confirm saving this document revision.'); }
     }

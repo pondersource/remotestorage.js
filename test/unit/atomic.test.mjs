@@ -11,6 +11,7 @@ const id = 'atomic:' + 'a'.repeat(86);
 function fixture() {
   const revisions = [];
   const requests = [];
+  const resources = new Map();
   let canRead = true;
   let canWrite = true;
   let isPublic = false;
@@ -48,7 +49,8 @@ function fixture() {
     },
     Store: class {
       constructor(options) { this.options = options; }
-      addResource() {}
+      addResource(resource) { resources.set(resource.subject, resource); }
+      evictResource(subject) { resources.delete(subject); }
       async newResource({ parent, propVals }) {
         return { save: async () => (await this.options.commitTransport({ ...propVals, [core + 'parent']: parent })).ok
           ? 'persisted' : 'failed' };
@@ -93,7 +95,7 @@ function fixture() {
     _emit(name, error) { if (name === 'error') throw error; } };
   rs.access.claim('notes', 'rw');
   Atomic._rs_init(rs);
-  return { rs, requests, revisions,
+  return { rs, requests, revisions, resources,
     makePublic() { isPublic = true; }, revokeWrite() { canWrite = false; }, failWrite() { failWrite = true; } };
 }
 
@@ -183,5 +185,45 @@ describe('Atomic app-key storage backend', () => {
     assert.equal((await rs.remote.put('/notes/example', 'right', 'text/plain')).statusCode, 409);
     failWrite();
     await assert.rejects(rs.remote.put('/notes/other', 'failed', 'text/plain'), /did not confirm/);
+  });
+
+  it('gives data modules signed access to Atomic resources until the user disconnects', async () => {
+    const { rs, resources } = fixture();
+    await assert.rejects(rs.atomic.getNativeConnection(), /not connected/);
+    const selected = await rs.atomic.requestAppKey('https://atomic.place', { drive: id, signal: new AbortController().signal });
+    await selected.waitForGrant();
+    const native = await rs.atomic.getNativeConnection();
+    assert.equal(native.backend, 'atomic');
+    assert.equal(native.parent, id);
+
+    const row = await native.store.newResource({ parent: id, isA: ['event'], propVals: { [core + 'name']: 'Meeting' } });
+    assert.equal(await row.save(), 'persisted');
+    const subject = 'atomic:' + '0'.repeat(86);
+    const stale = { subject };
+    resources.set(subject, stale);
+    const read = await native.store.getResource(subject);
+    assert.equal(read.get(core + 'name'), 'Meeting');
+    assert.equal(resources.get(subject), read, 'a copy with an unsaved edit is replaced by the one from the server');
+
+    const signedFetch = globalThis.fetch, pages = [];
+    let total = 101;
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(input);
+      if (url.pathname !== '/query') { return signedFetch(input, init); }
+      init.signal.throwIfAborted();
+      assert.equal(init.headers['x-atomic-signature'], 'fixture-signature');
+      assert.deepEqual([url.searchParams.get('drive'), url.searchParams.get('value')], [id, 'event']);
+      const page = Number(url.searchParams.get('current_page'));
+      pages.push(page);
+      return Response.json({ properties: { [core + 'collection/totalMembers']: total,
+        [core + 'collection/members']: Array.from({ length: page ? 1 : 100 }, (_, index) => 'atomic:' + page + '-' + index) } });
+    };
+    assert.equal((await native.store.query({ property: core + 'isA', value: 'event' })).length, 101);
+    assert.deepEqual(pages, [0, 1]);
+    total = 150;
+    await assert.rejects(native.store.query({ property: core + 'isA', value: 'event' }), /incomplete or changing/);
+
+    await Atomic._rs_cleanup(rs);
+    await assert.rejects(native.store.query({ property: core + 'isA', value: 'event' }), /abort/i);
   });
 });

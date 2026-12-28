@@ -46,3 +46,8 @@ clients can still append competing revisions. The provider reports conflict
 instead of silently replacing either version. History is retained and reads
 can become expensive for large libraries. This experimental provider does not
 yet support public links.
+
+## Data for other apps
+
+See [Native data](./native-data.md) for storing records that other Atomic apps can
+read, next to the documents of remoteStorage.js.
