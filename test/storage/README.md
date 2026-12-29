@@ -25,6 +25,7 @@ the report says what to install.
 | `nextcloud` | Real: Nextcloud 34 with the remoteStorage app 0.3.2, on SQLite | `test/storage/servers/nextcloud-setup.sh <directory>` (needs PHP 8.2 or later), then set `NEXTCLOUD_DIR` to that directory |
 | `atomic` | Real: AtomicServer 0.42.6. The test approves the app's key itself, not through the Atomic app. | `test/storage/servers/atomic-setup.sh` |
 | `nextgraph` | Fake wallet and broker, behind the real NextGraph SDK | nothing |
+| `nextgraph-broker` | Real: NextGraph's own broker and wallet pages, with [our patches](../fixtures/nextgraph-broker/README.md). Every test creates a wallet through the sign-up screens. | `test/storage/servers/nextgraph-setup.sh <directory>` (needs Rust and wasm-pack, and builds for a long time). Set `NEXTGRAPH_BROKER_DIR` to that directory, and keep `<directory>/start.sh` running during the tests. |
 | `dropbox` | Fake of the API v2 | nothing |
 | `googledrive` | [google-drive-mock](https://github.com/pubkey/google-drive-mock) 1.3.3, with our sign-in page | `npm run test:storage:servers` |
 | `onedrive` | [microsoft-onedrive-mock](https://github.com/pubkey/microsoft-onedrive-mock) 1.1.1, with our sign-in page behind the real MSAL popup | `npm run test:storage:servers` |
@@ -42,7 +43,7 @@ Add `backends/<name>.cjs`. The file name is the Playwright project name.
 | --- | --- |
 | `server` | What answers the requests, and whether it is real server software or a fake. |
 | `unavailable()` | A reason to skip, or `undefined`. |
-| `start({ workerIndex })`, `stop(handle)` | One server per Playwright worker. Derive ports from `workerIndex`. `handle.assets` can map URL prefixes to directories the app server should serve. |
+| `start({ workerIndex })`, `stop(handle)` | One server per Playwright worker. Derive ports from `workerIndex`, unless the server only runs on a fixed port. `handle.assets` can map URL prefixes to directories the app server should serve. |
 | `createAccount(handle, { app })` | A new, empty account. Called for every test. |
 | `prepare({ page, context, handle, account })` | Optional. Runs before each page load, for example to add `window.storageTestOptions` (`config`, `apiKeys`). |
 | `connect({ page, handle, account })` | Log in. The app is loaded and ready. Return once `rs.remote.connected` is true. Also called after a disconnect. |

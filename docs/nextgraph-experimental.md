@@ -20,6 +20,9 @@ wallet frontend, not a broker. The same origin receives consent and all SDK RPCs
 The audited, hash-pinned build patch adds this optional origin to the official
 web SDK's `init`; it retains the native wallet protocol and engine.
 
+You can run both the wallet server and the broker yourself. NextGraph publishes them as
+`ngnet` and `ngd`; the wallet server's address is set when their pages are built.
+
 The public `rs-nextgraph-wallet` app URL parameter carries the choice through
 a redirect into a separate browser-storage partition, retaining app routing and
 history state. It only prefills a destination. On a first visit in a new partition,
@@ -112,8 +115,10 @@ wallet consent UI. The engine characterization and deliberately failing strict
 engine durability gate remain separate from the passing journal adapter gate;
 see `test/fixtures/nextgraph-native-engine/README.md` for commands and provenance.
 
-Live acceptance still requires native wallet consent, successful real broker
-replication and acknowledgement, two-device offline edits and a fresh device.
+The storage tests also run against NextGraph's own broker and wallet pages, built from
+source with two patches: see `test/fixtures/nextgraph-broker/README.md`. They cover
+wallet login, replication between two devices, offline edits and a fresh device, on a
+local broker. nextgraph.eu and nextgraph.net have not been tested.
 Public links, large native blobs, history compaction and semantic graph mapping
 remain open. Browser storage clearing can erase the local journal: keep explicit
 exports until remote recovery is verified.
