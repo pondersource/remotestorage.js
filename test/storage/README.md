@@ -13,7 +13,9 @@ npx playwright test --config playwright.storage.config.cjs --project solid -g "o
 
 The bundle goes to `test/storage/.build`, never to `release/`. Set `RS_BUNDLE`
 to test another build. A backend whose server is not available is skipped, and
-the report says what to install.
+the report says what to install. `STORAGE_TEST_WORKERS` sets how many scenarios
+run at once, and `STORAGE_TEST_PATIENCE=3` waits three times as long for each
+step, for a slow server.
 
 ## What each backend runs against
 

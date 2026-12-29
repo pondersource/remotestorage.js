@@ -361,8 +361,9 @@ class LWS extends RemoteBase implements Remote {
     options: { ifMatch?: string; ifNoneMatch?: string } = {}): Promise<RemoteResponse> {
     if (path.endsWith('/')) { throw new Error('Cannot PUT an LWS container.'); }
     this.getFileURL(path);
-    await this.paths.load();
     const logical = '/' + path.replace(/^\//, '');
+    // A file that another client made in the meantime gives 412 further on, which is what was asked for.
+    if (options.ifNoneMatch !== '*' || !this.paths.isNew(logical)) { await this.paths.load(); }
     const url = this.getFileURL(path);
     const exists = url ? await this.send(url, { method: 'HEAD' }) : new Response(null, { status: 404 });
     if (exists.status === 404) {

@@ -58,6 +58,30 @@ test('concurrent different paths are merged through index compare-and-swap', asy
   assert.equal((await b.get('/b')).body, 'b');
   assert.ok(server.requests.some(r => r.method === 'PUT' && r.headers['if-match']));
 });
+test('a new file starts from the index as last seen, also when another client changed it since', async t => {
+  const server = await createServer(); t.after(server.close);
+  const a = await client(server); await a.put('/seed', 'seed', 'text/plain', { ifNoneMatch: '*' });
+  const b = await client(server); await b.get('/seed');
+  server.requests.length = 0;
+  await a.put('/one', 'one', 'text/plain', { ifNoneMatch: '*' });
+  const kinds = server.requests.map(request => request.method);
+  assert.deepEqual(kinds.slice(0, 2), ['POST', 'PUT']);
+  assert.ok(kinds.slice(2).every(method => method === 'GET') && kinds.length <= 3, kinds.join());
+  // b has not seen /one yet.
+  assert.equal((await b.put('/two', 'two', 'text/plain', { ifNoneMatch: '*' })).statusCode, 201);
+  assert.equal((await a.put('/two', 'lost', 'text/plain', { ifNoneMatch: '*' })).statusCode, 412);
+  assert.equal((await b.put('/one', 'plain', 'text/plain')).statusCode, 204);
+  assert.deepEqual(Object.keys((await a.get('/')).body).sort(), ['one', 'seed', 'two']);
+  assert.equal((await a.get('/two')).body, 'two');
+  assert.equal([...server.resources.values()].filter(r => r.type !== media).length, 3);
+});
+test('a new file after another client deleted all others is not lost', async t => {
+  const server = await createServer(); t.after(server.close);
+  const a = await client(server); await a.put('/seed', 'seed', 'text/plain');
+  const b = await client(server); await b.get('/seed'); await b.delete('/seed');
+  assert.equal((await a.put('/new', 'new', 'text/plain', { ifNoneMatch: '*' })).statusCode, 201);
+  assert.deepEqual(Object.keys((await b.get('/')).body), ['new']);
+});
 const indexes = server => [...server.resources].filter(([, r]) => r.type === media);
 /** Lets the listings of these clients finish together, so all of them see an empty storage. */
 function startTogether(...clients) {

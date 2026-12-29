@@ -191,8 +191,20 @@ class LWSPathMap {
     return url;
   }
 
-  private async ensure(): Promise<Index> {
-    const existing = await this.load(true);
+  /**
+   * The index as last seen, once it has files. No other index can take its place then, and
+   * If-Match tells when it is out of date, so a write can start from it without reading it again.
+   * Not while there are empty duplicates, because a write has to remove those.
+   */
+  private filled(): Index {
+    return this.indexes.length === 1 && Object.keys(this.cache?.entries || {}).length ? this.cache : undefined;
+  }
+
+  /** Whether a new file can be created without looking at the index first. */
+  isNew(path: string): boolean { return !!this.filled() && !this.lookup(path); }
+
+  private async ensure(again = false): Promise<Index> {
+    const existing = (!again && this.filled()) || await this.load(true);
     if (existing) { return existing; }
     const response = await this.send(this.root, { method: 'POST', headers: { 'Content-Type': INDEX_MEDIA_TYPE, Slug: this.slug('remotestorage-index.json') }, body: this.body({}) });
     await this.created(response, this.root);
@@ -202,11 +214,10 @@ class LWSPathMap {
     return index;
   }
 
-  /** `loaded` is an index that load(true) returned a moment ago. If-Match tells when it is out of date. */
   private async change(path: string, expected: string, value?: string, loaded?: Index): Promise<boolean> {
     for (let attempt = 0; attempt < 5; attempt++) {
       // An index that became empty can have been removed as a duplicate.
-      const current = (!attempt && loaded) || (value ? await this.ensure() : await this.load(true));
+      const current = (!attempt && (loaded || this.filled())) || (value ? await this.ensure(true) : await this.load(true));
       if (!current) { return false; }
       if (current.entries[path] !== expected) { return false; }
       if (value && Object.keys(current.entries).some(key => key.startsWith(path + '/') || path.startsWith(key + '/'))) { return false; }
@@ -220,7 +231,12 @@ class LWSPathMap {
       this.changes++;
       this.loading = undefined;
       const revision = response.headers.get('etag');
-      if (revision && !revision.startsWith('W/')) { this.cache = { url: current.url, revision, entries }; } else { await this.load(); }
+      if (revision && !revision.startsWith('W/')) { this.cache = { url: current.url, revision, entries }; }
+      else {
+        const saved = await this.read(current.url);
+        // Without its files the index may no longer be the one in use.
+        if (saved && Object.keys(saved.entries).length) { this.cache = saved; } else { await this.load(); }
+      }
       return true;
     }
     throw new Error('The rs.js LWS index kept changing. Try syncing again.');
@@ -265,11 +281,17 @@ class LWSPathMap {
 
   async listing(path: string): Promise<Record<string, any>> {
     const grouped = new Map<string, string[]>(), result = Object.create(null);
-    for (const [key, url] of Object.entries(this.cache?.entries || {})) {
-      if (!key.startsWith(path)) { continue; }
+    const members = Object.entries(this.cache?.entries || {}).filter(([key]) => key.startsWith(path));
+    const heads: Response[] = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < members.length) { const at = next++; heads[at] = await this.send(members[at][1], { method: 'HEAD' }); }
+    };
+    await Promise.all(Array.from({ length: Math.min(6, members.length) }, worker));
+    for (const [at, [key, url]] of members.entries()) {
       const relative = key.slice(path.length), slash = relative.indexOf('/');
       const name = slash < 0 ? relative : relative.slice(0, slash + 1);
-      const head = await this.send(url, { method: 'HEAD' });
+      const head = heads[at];
       if (head.status === 404) { continue; }
       if (!head.ok) { throw new Error('Cannot read mapped LWS member metadata (HTTP ' + head.status + ').'); }
       const revision = head.headers.get('etag');

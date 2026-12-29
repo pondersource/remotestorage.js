@@ -102,6 +102,7 @@ records and ordinary rs.js files in the same registration.
 - `share()` does not work yet, and rs.js does not use what others shared with the user.
 - A folder listing makes one request per file, so large folders are slow. A
   request took about half a second on our test server.
-- sai-js cannot store empty files.
+- sai-js cannot store empty files. It keeps the data of an RDF file, such as Turtle
+  or JSON-LD, but not its exact text or type. Ordinary JSON is not changed.
 - Someone who gave an app access and later needs to add a module must first
   remove the access in their agent, because sai-js then does not ask again.

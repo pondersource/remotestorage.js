@@ -42,6 +42,9 @@ async function signIn(page, user) {
     await page.locator('button[type=submit]').click();
     await visible.waitFor({ timeout: settle });
   }
+  // The page offers "Authorize" until it knows that this was done before. Clicking it again adds
+  // another copy of the same access each time, and after about fifteen the login no longer works.
+  await page.getByRole('button', { name: 'Sign In', exact: true }).waitFor({ timeout: 8000 }).catch(() => undefined);
   // Now and then the server's page does nothing with a click, so a person would click again.
   const app = url => url.hostname === 'localhost';
   for (let attempt = 0; attempt < 3 && !app(new URL(page.url())); attempt++) {
@@ -92,7 +95,11 @@ module.exports = {
       const { registrations, fetch } = await window.rs.sai.getNativeConnection();
       for (let attempt = 0; attempt < 5; attempt++) {
         const { items } = await (await fetch(registrations[0].registration, { headers: { Accept: 'application/lws+json' } })).json();
-        const answers = await Promise.all(items.map(async ({ id }) => (await fetch(id, { method: 'DELETE' })).status));
+        const answers = [], left = items.map(({ id }) => id);
+        // The server does not answer in time when it gets dozens of requests at once.
+        await Promise.all([1, 2, 3, 4].map(async () => {
+          while (left.length) { answers.push((await fetch(left.pop(), { method: 'DELETE' })).status); }
+        }));
         // A cut-off upload can leave a name in this server's listing without a file. Nobody can remove it.
         if (answers.every(status => status === 403)) { return; }
       }
@@ -110,6 +117,7 @@ module.exports = {
   isStorage: url => url.startsWith('https://data/') && !url.includes('/.well-known/'),
 
   known: {
-    'empty text file': 'This server answers 500 to an empty file, because its S3 storage refuses the upload.'
+    'empty text file': 'This server answers 500 to an empty file, because its S3 storage refuses the upload.',
+    'content type with parameters': 'This server reads JSON-LD as RDF and returns it as Turtle, so the original bytes and type are gone.'
   }
 };

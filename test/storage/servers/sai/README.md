@@ -7,7 +7,7 @@ the services it needs: Postgres, Fuseki, Temporal and Garage. It takes about 4 G
 test/storage/servers/sai/setup.sh            # needs Docker on Linux
 # add the lines it prints to /etc/hosts
 npm run test:storage:build
-npx playwright test --config playwright.storage.config.cjs --project sai
+STORAGE_TEST_PATIENCE=3 STORAGE_TEST_WORKERS=2 npx playwright test --config playwright.storage.config.cjs --project sai --timeout 400000
 docker compose --project-directory test/storage/servers/sai down --volumes   # when you are done
 ```
 
@@ -28,5 +28,10 @@ stops with "no access grants were generated!". The patch creates it in the user'
 - An upload that is cut off leaves its address in the listing. It can't be read or deleted.
 - A request for a deleted file gives 403 instead of 404.
 - The approval page shows only the first kind of data that an app asks for. The approval covers all of them.
+- The approval page offers "Authorize" for a moment before it knows that the app already has access. Each click then
+  adds another copy of the same access, and nothing removes them. All copies are in the storage token, so after
+  about fifteen of them the server refuses every request with 431.
+- A listing or read takes 0.3 to 0.9 seconds. Dozens of requests at once time out.
+- It keeps the data of Turtle and JSON-LD files, but returns them in another form.
 - An app that has access and later needs another kind of data gets a "Sign In" button and no way to approve it.
   Remove the app's access first.

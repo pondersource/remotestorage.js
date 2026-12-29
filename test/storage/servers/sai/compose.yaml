@@ -125,4 +125,4 @@ services:
     profiles: [setup]
     working_dir: /sai
     environment: {CI: "1", TURBO_TELEMETRY_DISABLED: "1"}
-    command: [sh, -c, "npm ci && npm run build && npm ci --prefix services/id && cd ui/authorization && npx vite build"]
+    command: [sh, -c, "npm ci && npx turbo run build --filter='./packages/*' && npm ci --prefix services/id && cd ui/authorization && npm ci && npx vite build"]

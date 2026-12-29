@@ -35,6 +35,15 @@ node ../../../../scripts/sai-documents.mjs app.json .data/app
 [ -d .data/sai-js/ui/authorization/dist ] || docker compose --profile setup run --rm build
 docker compose up --detach --wait postgresql temporal
 docker compose up --detach
+docker compose --profile setup run --rm seed node -e '
+  const up = url => fetch(url).then(() => true, () => false);
+  (async () => {
+    for (let i = 0; i < 60; i++) {
+      if ((await Promise.all(["http://fuseki:3030", "http://garage:3903"].map(up))).every(Boolean)) { return; }
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    throw new Error("Fuseki or Garage did not start.");
+  })();'
 docker compose --profile setup run --rm seed
 
 echo
