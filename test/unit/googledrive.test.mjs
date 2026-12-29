@@ -679,10 +679,24 @@ describe('Google Drive backend reliability', () => {
     expect(request.calledOnce).to.equal(true);
   });
 
-  it('preserves If-Match on the final resumable upload request', async () => {
+  it('sends a conditional update in one request, with the bytes as they are', async () => {
+    request.resolves(response({}, 412));
+    const result = await drive._updateFile('id', '/a', new Uint8Array([0, 255, 13, 10]), 'image/png; x=1', { ifMatch: 'old' });
+    expect(result.status).to.equal(412);
+    expect(request.calledOnce).to.equal(true);
+    const [method, url, { headers, body }] = request.firstCall.args;
+    expect([method, url]).to.deep.equal(['PUT', 'https://www.googleapis.com/upload/drive/v2/files/id?uploadType=multipart']);
+    expect(headers['If-Match']).to.equal('"old"');
+    const boundary = /^multipart\/related; boundary=(\S+)$/.exec(headers['Content-Type'])[1];
+    expect(Buffer.from(await body.arrayBuffer()).toString('latin1')).to.equal([
+      '--' + boundary, 'Content-Type: application/json; charset=UTF-8', '', '{"mimeType":"image/png; x=1"}',
+      '--' + boundary, 'Content-Type: image/png; x=1', '', '\x00\xff\r\n', '--' + boundary + '--'].join('\r\n'));
+  });
+
+  it('preserves If-Match on the final request of a large upload', async () => {
     request.onFirstCall().resolves({ status: 200, getResponseHeader: () => 'https://www.googleapis.com/upload/session' });
     request.onSecondCall().resolves(response({}, 412));
-    const result = await drive._updateFile('id', '/a', 'data', 'text/plain', { ifMatch: 'old' });
+    const result = await drive._updateFile('id', '/a', new Uint8Array(5000000), 'text/plain', { ifMatch: 'old' });
     expect(request.firstCall.args[2].headers['If-Match']).to.equal('"old"');
     expect(request.secondCall.args[2].headers['If-Match']).to.equal('"old"');
     expect(result.status).to.equal(412);
