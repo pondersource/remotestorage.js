@@ -1,0 +1,1026 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index a33c8ed2..c1918ed1 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3226,10 +3226,10 @@ dependencies = [
+  "nextgraph",
+  "ng-client-ws",
+  "ng-net",
++ "ng-oxigraph",
+  "ng-repo",
+  "ng-wallet",
+  "once_cell",
+- "oxrdf",
+  "rand 0.7.3",
+  "serde",
+  "serde-wasm-bindgen",
+@@ -3667,7 +3667,8 @@ dependencies = [
+ [[package]]
+ name = "ng-async-tungstenite"
+ version = "0.22.2"
+-source = "git+https://git.nextgraph.org/NextGraph/async-tungstenite.git?branch=nextgraph#84fcc9e457f7686afcec0e6068819f482c0afa8c"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "d64bc3d28cba2969e323a1bfe60c294e8d45bfe8ce5a51ee3a71dfa3d672d3e2"
+ dependencies = [
+  "async-native-tls",
+  "async-std",
+@@ -3825,8 +3826,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "ng-rocksdb"
+-version = "0.21.0-ngpreview.8"
+-source = "git+https://git.nextgraph.org/NextGraph/rust-rocksdb.git?branch=master#d21a1b4ae64f7025d2b8be7f70f4e1a2562113c2"
++version = "0.21.0-ngpreview.7"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "8cd2304d7e3c6d5a72c7bc8059858eb9abd771116b62505a98db372d91500200"
+ dependencies = [
+  "bindgen",
+  "bzip2-sys",
+@@ -3862,7 +3864,8 @@ dependencies = [
+ [[package]]
+ name = "ng-tungstenite"
+ version = "0.19.0"
+-source = "git+https://git.nextgraph.org/NextGraph/tungstenite-rs.git?branch=nextgraph#3e9aa12cf32313b944fee1ef4128591f4346013a"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c25311285c0bda80455f29bad93aa45a3fc2d58200d953d472642b242eb81140"
+ dependencies = [
+  "byteorder",
+  "bytes",
+@@ -3938,7 +3941,8 @@ dependencies = [
+ [[package]]
+ name = "ng_threshold_crypto"
+ version = "0.4.1"
+-source = "git+https://git.nextgraph.org/NextGraph/threshold_crypto.git?branch=master#5475af23b4fe77f5ad1aba083c9058379065fffa"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c936179db7a9104b94fa6485e9d8dd9b3ba74b246a6d6ccac6a15473dc722bf5"
+ dependencies = [
+  "byteorder",
+  "ff",
+@@ -4598,23 +4602,23 @@ checksum = "54b4ed3a7192fa19f5f48f99871f2755047fabefd7f222f12a1df1773796a102"
+ 
+ [[package]]
+ name = "oxrdf"
+-version = "0.2.0-alpha.4"
+-source = "git+https://git.nextgraph.org/NextGraph/oxigraph.git?branch=main#c7f873f904617c201e359196717eb2133d91cef5"
++version = "0.2.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a04761319ef84de1f59782f189d072cbfc3a9a40c4e8bded8667202fbd35b02a"
+ dependencies = [
+  "oxilangtag",
+  "oxiri",
+  "oxsdatatypes",
+  "rand 0.8.5",
+- "serde",
+  "thiserror 1.0.69",
+ ]
+ 
+ [[package]]
+ name = "oxsdatatypes"
+-version = "0.2.0-alpha.1"
+-source = "git+https://git.nextgraph.org/NextGraph/oxigraph.git?branch=main#c7f873f904617c201e359196717eb2133d91cef5"
++version = "0.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "06fa874d87eae638daae9b4e3198864fe2cce68589f227c0b2cf5b62b1530516"
+ dependencies = [
+- "serde",
+  "thiserror 1.0.69",
+ ]
+ 
+diff --git a/app/nextgraph/src-tauri/Cargo.toml b/app/nextgraph/src-tauri/Cargo.toml
+index 90024807..2dcdb8da 100644
+--- a/app/nextgraph/src-tauri/Cargo.toml
++++ b/app/nextgraph/src-tauri/Cargo.toml
+@@ -37,8 +37,8 @@ ng-repo = { path = "../../../engine/repo" }
+ ng-net = { path = "../../../engine/net" }
+ ng-wallet = { path = "../../../engine/wallet" }
+ nextgraph = { path = "../../../sdk/rust" }
+-oxrdf = { git = "https://git.nextgraph.org/NextGraph/oxigraph.git",  branch="main", features = ["rdf-star", "oxsdatatypes"] }
++oxrdf = { version = "0.2.0-alpha.4", features = ["rdf-star", "oxsdatatypes"] }
+ async-std = { version = "1.12.0", features = ["attributes", "unstable"] }
+ sys-locale = { version = "0.3.1" }
+ zeroize = { version = "1.7.0", features = ["zeroize_derive"] }
+-ng-async-tungstenite = {  git = "https://git.nextgraph.org/NextGraph/async-tungstenite.git", branch = "nextgraph",  features = ["async-std-runtime", "async-native-tls"] }
++ng-async-tungstenite = { version = "0.22.2",  features = ["async-std-runtime", "async-native-tls"] }
+diff --git a/bin/ngcli/Cargo.toml b/bin/ngcli/Cargo.toml
+index f62610c4..ea5d403a 100644
+--- a/bin/ngcli/Cargo.toml
++++ b/bin/ngcli/Cargo.toml
+@@ -31,4 +31,4 @@ env_logger = "0.10"
+ ng-repo = { path = "../../engine/repo", version = "0.1.2", features = ["server_log_output"] }
+ ng-net = { path = "../../engine/net", version = "0.1.2" }
+ ng-client-ws = { path = "../../engine/client-ws", version = "0.1.2" }
+-ng-async-tungstenite = { version = "0.22.2", git = "https://git.nextgraph.org/NextGraph/async-tungstenite.git", branch = "nextgraph",  features = ["async-std-runtime", "async-native-tls"] }
+\ No newline at end of file
++ng-async-tungstenite = { version = "0.22.2",  features = ["async-std-runtime", "async-native-tls"] }
+\ No newline at end of file
+diff --git a/engine/broker/Cargo.toml b/engine/broker/Cargo.toml
+index df26e2be..857405e1 100644
+--- a/engine/broker/Cargo.toml
++++ b/engine/broker/Cargo.toml
+@@ -27,7 +27,7 @@ rust-embed = { version = "6.7.0", features = ["include-exclude","debug-embed"] }
+ urlencoding = "2.1.3"
+ blake3 = "1.3.1"
+ reqwest = { version = "0.11.18", features = ["blocking", "native-tls-vendored"] } 
+-ng-async-tungstenite = { version = "0.22.2", git = "https://git.nextgraph.org/NextGraph/async-tungstenite.git", branch = "nextgraph", features = [
++ng-async-tungstenite = { version = "0.22.2", features = [
+     "async-std-runtime",
+ ] }
+ ng-repo = { path = "../repo", version = "0.1.2" }
+diff --git a/engine/broker/wallet/.gitignore b/engine/broker/wallet/.gitignore
+new file mode 100644
+index 00000000..1521c8b7
+--- /dev/null
++++ b/engine/broker/wallet/.gitignore
+@@ -0,0 +1 @@
++dist
+diff --git a/engine/broker/wallet/index.html b/engine/broker/wallet/index.html
+new file mode 100644
+index 00000000..9332ba78
+--- /dev/null
++++ b/engine/broker/wallet/index.html
+@@ -0,0 +1,15 @@
++<!DOCTYPE html>
++<html lang="en">
++  <head>
++    <meta charset="UTF-8" />
++    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
++    <title>NextGraph wallet</title>
++    <style>.noshow { display: none; }</style>
++  </head>
++  <body>
++    <div id="splash">Loading ...</div>
++    <div id="app" class="noshow"></div>
++    <!-- # INSERT SCRIPT HERE -->
++    <script type="module" src="/src/main.ts"></script>
++  </body>
++</html>
+diff --git a/engine/broker/wallet/jsconfig.json b/engine/broker/wallet/jsconfig.json
+new file mode 100644
+index 00000000..5696a2de
+--- /dev/null
++++ b/engine/broker/wallet/jsconfig.json
+@@ -0,0 +1,32 @@
++{
++  "compilerOptions": {
++    "moduleResolution": "bundler",
++    "target": "ESNext",
++    "module": "ESNext",
++    /**
++     * svelte-preprocess cannot figure out whether you have
++     * a value or a type, so tell TypeScript to enforce using
++     * `import type` instead of `import` for Types.
++     */
++    "verbatimModuleSyntax": true,
++    "isolatedModules": true,
++    "resolveJsonModule": true,
++    /**
++     * To have warnings / errors of the Svelte compiler at the
++     * correct position, enable source maps by default.
++     */
++    "sourceMap": true,
++    "esModuleInterop": true,
++    "skipLibCheck": true,
++    /**
++     * Typecheck JS in `.svelte` and `.js` files by default.
++     * Disable this if you'd like to use dynamic types.
++     */
++    "checkJs": true
++  },
++  /**
++   * Use global.d.ts instead of compilerOptions.types
++   * to avoid limiting type declarations.
++   */
++  "include": ["src/**/*.d.ts", "src/**/*.js", "src/**/*.svelte"]
++}
+diff --git a/engine/broker/wallet/package.json b/engine/broker/wallet/package.json
+new file mode 100644
+index 00000000..fd2d0589
+--- /dev/null
++++ b/engine/broker/wallet/package.json
+@@ -0,0 +1,40 @@
++{
++  "name": "@ng-org/broker-wallet",
++  "private": true,
++  "version": "0.1.2",
++  "type": "module",
++  "scripts": {
++    "dev": "vite",
++    "build": "vite build --base=./ && node prepare-app-file.cjs && shx rm -rf ./dist/assets",
++    "dev3": "cross-env NG_DEV3=1 vite",
++    "builddev": "cross-env NG_DEV=1 vite build --base=./ && shx rm -rf ./dist/assets && shx mkdir -p ../../../app/nextgraph/public_dev && cp ./dist/index.html ../../../app/nextgraph/public_dev/appauth.html",
++    "preview": "vite preview"
++  },
++  "dependencies": {
++    "flowbite": "^1.6.5",
++    "flowbite-svelte": "^0.37.1",
++    "svelte-spa-router": "^3.3.0",
++    "@tailwindcss/typography": "^0.5.13",
++    "svelte-i18n": "^4.0.0",
++    "@ng-org/ui-common": "workspace:*",
++    "@ng-org/api-web": "workspace:*"
++  },
++  "devDependencies": {
++    "shx": "^0.3.4",
++    "cross-env": "^7.0.3",
++    "node-gzip": "^1.1.2",
++    "@sveltejs/vite-plugin-svelte": "^2.0.4",
++    "svelte": "^3.58.0",
++    "vite": "^4.3.9",
++    "postcss": "^8.4.23",
++    "postcss-load-config": "^4.0.1",
++    "svelte-heros-v2": "^1.3.0",
++    "svelte-preprocess": "^5.0.3",
++    "tailwindcss": "^3.3.1",
++    "autoprefixer": "^10.4.14",
++    "vite-plugin-svelte-svg": "^2.2.1",
++    "vite-plugin-top-level-await": "1.3.1",
++    "vite-plugin-singlefile": "0.13.5",
++    "vite-plugin-wasm": "3.2.2"
++  }
++}
+diff --git a/engine/broker/wallet/postcss.config.cjs b/engine/broker/wallet/postcss.config.cjs
+new file mode 100644
+index 00000000..e48cff58
+--- /dev/null
++++ b/engine/broker/wallet/postcss.config.cjs
+@@ -0,0 +1,13 @@
++const tailwindcss = require("tailwindcss");
++const autoprefixer = require("autoprefixer");
++
++const config = {
++  plugins: [
++    //Some plugins, like tailwindcss/nesting, need to run before Tailwind,
++    tailwindcss(),
++    //But others, like autoprefixer, need to run after,
++    autoprefixer,
++  ],
++};
++
++module.exports = config;
+diff --git a/engine/broker/wallet/prepare-app-file.cjs b/engine/broker/wallet/prepare-app-file.cjs
+new file mode 100644
+index 00000000..e059ef57
+--- /dev/null
++++ b/engine/broker/wallet/prepare-app-file.cjs
+@@ -0,0 +1,32 @@
++var crypto = require('crypto')
++  , fs = require('fs')
++  const {gzip, } = require('node-gzip');
++
++var algorithm = 'sha256'
++  , shasum = crypto.createHash(algorithm)
++
++  const sha_file = './dist/index.sha256';
++  const gzip_file = './dist/index.gzip';
++var filename = './dist/index.html'
++  , s = fs.ReadStream(filename)
++
++  var bufs = [];
++s.on('data', function(data) {
++  shasum.update(data)
++  bufs.push(data);
++})
++
++s.on('end', function() {
++    var hash = shasum.digest('hex')
++    console.log(hash + '  ' + filename)
++
++    fs.writeFileSync(sha_file, hash, 'utf8');
++
++    var buf = Buffer.concat(bufs);
++    gzip(buf).then((compressed) => {fs.writeFileSync(gzip_file, compressed);});
++
++    fs.rm(filename,()=>{});
++
++  })
++
++
+diff --git a/engine/broker/wallet/src/App.svelte b/engine/broker/wallet/src/App.svelte
+new file mode 100644
+index 00000000..9f97e5d9
+--- /dev/null
++++ b/engine/broker/wallet/src/App.svelte
+@@ -0,0 +1,83 @@
++<!--
++  The wallet page of a self-hosted broker: accept an invitation, create a wallet, log in.
++  All screens come from ui-common; this file only connects them.
++-->
++<script lang="ts">
++  import { push, default as Router } from "svelte-spa-router";
++  import { isLoading } from "svelte-i18n";
++  import { onMount, onDestroy } from "svelte";
++  import ng from "@ng-org/ui-common/api";
++  import { select_default_lang } from "@ng-org/ui-common/lang";
++  import {
++    AccountInfo, Install, Invitation, NotFound, ScanQRWeb, User, UserRegistered, WalletCreate,
++    WalletInfo, WalletLogin, WalletLoginQr, WalletLoginTextCode, WalletLoginUsername,
++  } from "@ng-org/ui-common/routes";
++  import {
++    wallets, active_wallet, opened_wallets, close_active_session, disconnections_subscribe,
++  } from "@ng-org/ui-common/store";
++  import Home from "./Home.svelte";
++
++  const routes = new Map();
++  routes.set("/", Home);
++  routes.set("/i/:invitation", Invitation);
++  routes.set("/wallet/create", WalletCreate);
++  routes.set("/wallet/login", WalletLogin);
++  routes.set("/wallet/username", WalletLoginUsername);
++  routes.set("/wallet/login-qr", WalletLoginQr);
++  routes.set("/wallet/login-text-code", WalletLoginTextCode);
++  routes.set("/wallet", WalletInfo);
++  routes.set("/user", User);
++  routes.set("/user/registered", UserRegistered);
++  routes.set("/user/accounts", AccountInfo);
++  routes.set("/scanqr", ScanQRWeb);
++  routes.set("/install", Install);
++  routes.set("*", NotFound);
++
++  let unsubscribe = () => {};
++  let ready = false;
++
++  async function wallets_changed(event: StorageEvent) {
++    if (event.storageArea !== localStorage || event.key !== "ng_wallets") return;
++    await ng.wallets_reload();
++    wallets.set(await ng.get_wallets());
++  }
++
++  onMount(async () => {
++    document.getElementById("splash").className = "noshow";
++    document.getElementById("app").className = "";
++    try {
++      await disconnections_subscribe();
++    } catch (e) {
++      console.warn(e);
++    }
++    await select_default_lang(() => window.navigator.languages);
++    window.addEventListener("storage", wallets_changed);
++    wallets.set(await ng.get_wallets());
++    ready = true;
++    unsubscribe = active_wallet.subscribe(async (value) => {
++      if (!value) return;
++      if (value.wallet) {
++        opened_wallets.update((w) => ({ ...w, [value.id]: value.wallet }));
++        return;
++      }
++      // The wallet was locked or logged out.
++      await close_active_session();
++      active_wallet.set(undefined);
++      await ng.wallet_close(value.id);
++      opened_wallets.update((w) => {
++        delete w[value.id];
++        return w;
++      });
++      push("#/wallet/login");
++    });
++  });
++
++  onDestroy(() => {
++    window.removeEventListener("storage", wallets_changed);
++    unsubscribe();
++  });
++</script>
++
++{#if ready && !$isLoading}
++  <Router {routes} />
++{/if}
+diff --git a/engine/broker/wallet/src/Home.svelte b/engine/broker/wallet/src/Home.svelte
+new file mode 100644
+index 00000000..0faf7385
+--- /dev/null
++++ b/engine/broker/wallet/src/Home.svelte
+@@ -0,0 +1,24 @@
++<script lang="ts">
++  import { link } from "svelte-spa-router";
++  import { CenteredLayout } from "@ng-org/ui-common/lib";
++  import { active_wallet, has_wallets } from "@ng-org/ui-common/store";
++  const button = "text-white bg-primary-700 hover:bg-primary-700/90 font-medium rounded-lg text-lg px-5 py-2.5 m-2 inline-block";
++</script>
++
++<CenteredLayout>
++  <div class="text-center p-8">
++    {#if $active_wallet}
++      <p class="mb-5">Your wallet is open.</p>
++      <a use:link href="/wallet" class={button}>My wallet</a>
++      <a use:link href="/user" class={button}>My account</a>
++    {:else}
++      <p class="mb-5">This is a NextGraph broker. To make a new wallet, open the invitation link that you received.</p>
++      {#if $has_wallets}
++        <a use:link href="/wallet/login" class={button}>Open my wallet</a>
++      {:else}
++        <a use:link href="/wallet/username" class={button}>Log in with a username</a>
++        <a use:link href="/wallet/login" class={button}>Import a wallet</a>
++      {/if}
++    {/if}
++  </div>
++</CenteredLayout>
+diff --git a/engine/broker/wallet/src/app.postcss b/engine/broker/wallet/src/app.postcss
+new file mode 100644
+index 00000000..1a7b7cf3
+--- /dev/null
++++ b/engine/broker/wallet/src/app.postcss
+@@ -0,0 +1,4 @@
++/* Write your global styles here, in PostCSS syntax */
++@tailwind base;
++@tailwind components;
++@tailwind utilities;
+diff --git a/engine/broker/wallet/src/main.ts b/engine/broker/wallet/src/main.ts
+new file mode 100644
+index 00000000..29cf60f2
+--- /dev/null
++++ b/engine/broker/wallet/src/main.ts
+@@ -0,0 +1,10 @@
++import "./app.postcss";
++import "../../../../app/ui-common/src/styles.css";
++import App from "./App.svelte";
++import web_api, { worker_ready } from "@ng-org/api-web";
++import { init_api } from "@ng-org/ui-common/api";
++
++init_api(web_api);
++window.supported = true;
++
++worker_ready.then(() => new App({ target: document.getElementById("app") }));
+diff --git a/engine/broker/wallet/src/vite-env.d.ts b/engine/broker/wallet/src/vite-env.d.ts
+new file mode 100644
+index 00000000..4078e747
+--- /dev/null
++++ b/engine/broker/wallet/src/vite-env.d.ts
+@@ -0,0 +1,2 @@
++/// <reference types="svelte" />
++/// <reference types="vite/client" />
+diff --git a/engine/broker/wallet/svelte.config.js b/engine/broker/wallet/svelte.config.js
+new file mode 100644
+index 00000000..7d82d57d
+--- /dev/null
++++ b/engine/broker/wallet/svelte.config.js
+@@ -0,0 +1,13 @@
++import preprocess from "svelte-preprocess";
++import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
++
++const config = {
++  // preprocess: [
++  //   vitePreprocess(),
++  //   preprocess({
++  //     postcss: true,
++  //   }),
++  // ],
++};
++
++export default config;
+\ No newline at end of file
+diff --git a/engine/broker/wallet/tailwind.config.cjs b/engine/broker/wallet/tailwind.config.cjs
+new file mode 100644
+index 00000000..ad872585
+--- /dev/null
++++ b/engine/broker/wallet/tailwind.config.cjs
+@@ -0,0 +1,38 @@
++/** @type {import('tailwindcss').Config}*/
++const defaultTheme = require('tailwindcss/defaultTheme')
++const config = {
++  content: [
++    "./src/**/*.{html,js,svelte,ts}",
++    "./node_modules/flowbite-svelte/**/*.{html,js,svelte,ts}",
++    "./node_modules/@ng-org/ui-common/src/**/*.{html,js,svelte,ts}",
++  ],
++  theme: {
++    extend: {
++      colors: {
++        primary: { "50": "#eff6ff", "100": "#dbeafe", "200": "#bfdbfe", "300": "#93c5fd", "400": "#60a5fa", "500": "#3b82f6", "600": "#1E88E5", "700": "#4972A5", "800": "#1e40af", "900": "#1e3a8a" }
++      },
++    },
++    screens: {
++      'xxs': '400px',
++      'xs': '500px',
++      ...defaultTheme.screens,
++      
++      'tall': { 'raw': '(min-height: 450px)' },
++      'tall-xxs': { 'raw': '(min-height: 360px)' },
++      'tall-xs': { 'raw': '(min-height: 480px)' },
++      'tall-sm': { 'raw': '(min-height: 640px)' },
++      'tall-md': { 'raw': '(min-height: 800px)' },
++      'tall-l': { 'raw': '(min-height: 1000px)' },
++      'tall-xl': { 'raw': '(min-height: 1200px)' },
++      'tall-xxl': { 'raw': '(min-height: 1400px)' },
++    },
++  },
++
++  plugins: [
++    require('flowbite/plugin'),
++    require('@tailwindcss/typography')
++  ],
++  darkMode: 'selector',
++};
++
++module.exports = config;
+diff --git a/engine/broker/wallet/vite.config.js b/engine/broker/wallet/vite.config.js
+new file mode 100644
+index 00000000..8b5125af
+--- /dev/null
++++ b/engine/broker/wallet/vite.config.js
+@@ -0,0 +1,95 @@
++import { defineConfig } from 'vite'
++import { svelte, vitePreprocess } from '@sveltejs/vite-plugin-svelte'
++import sveltePreprocess from "svelte-preprocess";
++import svelteSVG from "vite-plugin-svelte-svg";
++import wasm from "vite-plugin-wasm";
++import topLevelAwait from "vite-plugin-top-level-await";
++import { viteSingleFile } from "vite-plugin-singlefile"
++
++const jsToBottom = () => {
++  return {
++    name: "script-at-end-of-body",
++    transformIndexHtml(html) {
++      let scriptTag = html.match(/<script type[^>]*>(.*?)<\/script[^>]*>/)[0]
++      //console.log("\n SCRIPT TAG", scriptTag, "\n")
++      html = html.replace(scriptTag, "")
++      html = html.replace("<!-- # INSERT SCRIPT HERE -->", scriptTag)
++      return html;
++    }
++  }
++}
++
++// https://vitejs.dev/config/
++export default defineConfig({
++  envPrefix: ["VITE_", "NG_"],
++  server: {
++    port: 14401,
++    cors: true,
++    strictPort: true,
++            hmr : {
++                clientPort: 14401,
++            },
++  },
++  build: { rollupOptions: { external: [/^@tauri-apps/] } },
++  worker: {
++      format: 'es',
++      plugins : [
++        topLevelAwait(),
++        wasm(),
++        viteSingleFile()
++      ]
++    },
++  plugins: [
++    topLevelAwait(),
++    wasm(),
++    svelte({
++      preprocess: [
++        vitePreprocess(),
++        sveltePreprocess({
++          typescript: false,
++          postcss: true,
++        }),
++      ],
++    }),
++    svelteSVG({
++      svgoConfig: {
++        plugins: [
++            {
++                name: 'preset-default',
++                params: {
++                  overrides: {
++                    // disable plugins
++                    removeViewBox: false,
++                  },
++                },
++            },
++            {
++              name: 'prefixIds',
++            }
++        ],
++      }, // See https://github.com/svg/svgo#configuration
++      requireSuffix: true, // Set false to accept '.svg' without the '?component'
++    }),
++    viteSingleFile(),
++    jsToBottom(),
++    // {
++    //   name: 'inject-web-script',
++    //   transformIndexHtml: {
++    //       order: 'pre', // Tells Vite to run this before other processes
++    //       handler: function transform(html) {
++    //         if (!process.env.NG_DEV3) return html;
++    //         else
++    //           return [
++    //           {
++    //               tag: "base",
++    //               attrs: {
++    //                 "href": "http://localhost:14401"
++    //               },
++    //               injectTo: "head-prepend"
++    //           }]
++    //       }
++    //   }
++    // }
++    
++  ]
++})
+diff --git a/engine/client-ws/Cargo.toml b/engine/client-ws/Cargo.toml
+index 28423783..5ecef839 100644
+--- a/engine/client-ws/Cargo.toml
++++ b/engine/client-ws/Cargo.toml
+@@ -35,4 +35,4 @@ features = ["wasm_js"]
+ 
+ [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ getrandom = "0.3.3"
+-ng-async-tungstenite = { version = "0.22.2", git = "https://git.nextgraph.org/NextGraph/async-tungstenite.git", branch = "nextgraph",  features = ["async-std-runtime"] }
++ng-async-tungstenite = { version = "0.22.2",  features = ["async-std-runtime"] }
+diff --git a/engine/net/Cargo.toml b/engine/net/Cargo.toml
+index 233f40fe..f0628704 100644
+--- a/engine/net/Cargo.toml
++++ b/engine/net/Cargo.toml
+@@ -51,4 +51,4 @@ getrandom = "0.3.3"
+ netdev = "0.26"
+ 
+ [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+-ng-async-tungstenite = { version = "0.22.2", git = "https://git.nextgraph.org/NextGraph/async-tungstenite.git", branch = "nextgraph",  features = ["async-std-runtime", "async-native-tls"] }
+\ No newline at end of file
++ng-async-tungstenite = { version = "0.22.2",  features = ["async-std-runtime", "async-native-tls"] }
+\ No newline at end of file
+diff --git a/engine/oxigraph/Cargo.toml b/engine/oxigraph/Cargo.toml
+index 9eb17e97..adf24051 100644
+--- a/engine/oxigraph/Cargo.toml
++++ b/engine/oxigraph/Cargo.toml
+@@ -51,7 +51,7 @@ ng-repo = { path = "../repo", version = "0.1.2" }
+ 
+ [target.'cfg(all(not(target_family = "wasm"),not(docsrs)))'.dependencies]
+ libc = "0.2"
+-ng-rocksdb = { version = "0.21.0-ngpreview.8", git = "https://git.nextgraph.org/NextGraph/rust-rocksdb.git", branch = "master", features = [  ] }
++ng-rocksdb = { version = "0.21.0-ngpreview.7", features = [  ] }
+ 
+ [target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+ getrandom = { version = "0.3.3", features = ["wasm_js"] }
+diff --git a/engine/repo/Cargo.toml b/engine/repo/Cargo.toml
+index b7b60a44..6e2a65f8 100644
+--- a/engine/repo/Cargo.toml
++++ b/engine/repo/Cargo.toml
+@@ -36,7 +36,7 @@ ed25519-dalek = "1.0.1"
+ sbbf-rs-safe = "0.3.2"
+ lazy_static = "1.4.0"
+ curve25519-dalek = "3.2.0"
+-ng_threshold_crypto = { version = "0.4.1", git = "https://git.nextgraph.org/NextGraph/threshold_crypto.git", branch = "master" } 
++ng_threshold_crypto = { version = "0.4.1", } 
+ crypto_box = { version = "0.8.2", features = ["seal"] }
+ zeroize = { version = "1.7.0", features = ["zeroize_derive"] }
+ base64-url = "2.0.0"
+diff --git a/engine/storage-rocksdb/Cargo.toml b/engine/storage-rocksdb/Cargo.toml
+index 404630e6..8820bf24 100644
+--- a/engine/storage-rocksdb/Cargo.toml
++++ b/engine/storage-rocksdb/Cargo.toml
+@@ -17,7 +17,5 @@ serde_bare = "0.5.0"
+ ng-repo = { path = "../repo", version = "0.1.2" }
+ 
+ [target.'cfg(all(not(target_arch = "wasm32"),not(docsrs)))'.dependencies.ng-rocksdb]
+-git = "https://git.nextgraph.org/NextGraph/rust-rocksdb.git"
+-branch = "master"
+ features = [  ]
+-version = "0.21.0-ngpreview.8"
++version = "0.21.0-ngpreview.7"
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 31ed6917..1f474558 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -255,6 +255,79 @@ importers:
+         specifier: 3.2.2
+         version: 3.2.2(vite@4.5.14(@types/node@24.10.4)(lightningcss@1.33.0)(terser@5.44.1))
+ 
++  engine/broker/wallet:
++    dependencies:
++      '@ng-org/api-web':
++        specifier: workspace:*
++        version: link:../../../sdk/js/api-web
++      '@ng-org/ui-common':
++        specifier: workspace:*
++        version: link:../../../app/ui-common
++      '@tailwindcss/typography':
++        specifier: ^0.5.13
++        version: 0.5.19(tailwindcss@3.4.18)
++      flowbite:
++        specifier: ^1.6.5
++        version: 1.8.1
++      flowbite-svelte:
++        specifier: ^0.37.1
++        version: 0.37.5(svelte@3.59.2)
++      svelte-i18n:
++        specifier: ^4.0.0
++        version: 4.0.1(svelte@3.59.2)
++      svelte-spa-router:
++        specifier: ^3.3.0
++        version: 3.3.0
++    devDependencies:
++      '@sveltejs/vite-plugin-svelte':
++        specifier: ^2.0.4
++        version: 2.5.3(svelte@3.59.2)(vite@4.5.14(@types/node@24.10.4)(lightningcss@1.33.0)(terser@5.44.1))
++      autoprefixer:
++        specifier: ^10.4.14
++        version: 10.4.21(postcss@8.5.28)
++      cross-env:
++        specifier: ^7.0.3
++        version: 7.0.3
++      node-gzip:
++        specifier: ^1.1.2
++        version: 1.1.2
++      postcss:
++        specifier: ^8.4.23
++        version: 8.5.28
++      postcss-load-config:
++        specifier: ^4.0.1
++        version: 4.0.2(postcss@8.5.28)
++      shx:
++        specifier: ^0.3.4
++        version: 0.3.4
++      svelte:
++        specifier: ^3.58.0
++        version: 3.59.2
++      svelte-heros-v2:
++        specifier: ^1.3.0
++        version: 1.3.0(svelte@3.59.2)
++      svelte-preprocess:
++        specifier: ^5.0.3
++        version: 5.1.4(@babel/core@7.28.5)(postcss-load-config@4.0.2(postcss@8.5.28))(postcss@8.5.28)(svelte@3.59.2)(typescript@5.9.3)
++      tailwindcss:
++        specifier: ^3.3.1
++        version: 3.4.18
++      vite:
++        specifier: ^4.3.9
++        version: 4.5.14(@types/node@24.10.4)(lightningcss@1.33.0)(terser@5.44.1)
++      vite-plugin-singlefile:
++        specifier: 0.13.5
++        version: 0.13.5(rollup@4.50.2)(vite@4.5.14(@types/node@24.10.4)(lightningcss@1.33.0)(terser@5.44.1))
++      vite-plugin-svelte-svg:
++        specifier: ^2.2.1
++        version: 2.2.1(svelte@3.59.2)(vite@4.5.14(@types/node@24.10.4)(lightningcss@1.33.0)(terser@5.44.1))
++      vite-plugin-top-level-await:
++        specifier: 1.3.1
++        version: 1.3.1(@swc/helpers@0.5.17)(rollup@4.50.2)(vite@4.5.14(@types/node@24.10.4)(lightningcss@1.33.0)(terser@5.44.1))
++      vite-plugin-wasm:
++        specifier: 3.2.2
++        version: 3.2.2(vite@4.5.14(@types/node@24.10.4)(lightningcss@1.33.0)(terser@5.44.1))
++
+   infra/ngaccount/web:
+     dependencies:
+       '@tauri-apps/api':
+@@ -13055,21 +13128,21 @@ snapshots:
+       chai: 6.2.2
+       tinyrainbow: 3.1.0
+ 
+-  '@vitest/mocker@3.2.4(vite@6.4.1(@types/node@24.10.4)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1))':
++  '@vitest/mocker@3.2.4(vite@7.3.1(@types/node@24.10.4)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1))':
+     dependencies:
+       '@vitest/spy': 3.2.4
+       estree-walker: 3.0.3
+       magic-string: 0.30.21
+     optionalDependencies:
+-      vite: 6.4.1(@types/node@24.10.4)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1)
++      vite: 7.3.1(@types/node@24.10.4)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1)
+ 
+-  '@vitest/mocker@3.2.4(vite@6.4.1(@types/node@24.3.0)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1))':
++  '@vitest/mocker@3.2.4(vite@7.3.1(@types/node@24.3.0)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1))':
+     dependencies:
+       '@vitest/spy': 3.2.4
+       estree-walker: 3.0.3
+       magic-string: 0.30.21
+     optionalDependencies:
+-      vite: 6.4.1(@types/node@24.3.0)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1)
++      vite: 7.3.1(@types/node@24.3.0)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1)
+ 
+   '@vitest/mocker@4.1.11(vite@8.3.0(@types/node@24.10.4)(esbuild@0.27.2)(jiti@2.6.1)(terser@5.44.1)(yaml@2.8.1))':
+     dependencies:
+@@ -13232,7 +13305,7 @@ snapshots:
+       '@vue/shared': 3.5.19
+       estree-walker: 2.0.2
+       magic-string: 0.30.21
+-      postcss: 8.5.6
++      postcss: 8.5.28
+       source-map-js: 1.2.1
+ 
+   '@vue/compiler-sfc@3.5.21':
+@@ -13244,7 +13317,7 @@ snapshots:
+       '@vue/shared': 3.5.21
+       estree-walker: 2.0.2
+       magic-string: 0.30.21
+-      postcss: 8.5.6
++      postcss: 8.5.28
+       source-map-js: 1.2.1
+ 
+   '@vue/compiler-ssr@3.5.19':
+@@ -14290,6 +14363,16 @@ snapshots:
+ 
+   asynckit@0.4.0: {}
+ 
++  autoprefixer@10.4.21(postcss@8.5.28):
++    dependencies:
++      browserslist: 4.26.0
++      caniuse-lite: 1.0.30001741
++      fraction.js: 4.3.7
++      normalize-range: 0.1.2
++      picocolors: 1.1.1
++      postcss: 8.5.28
++      postcss-value-parser: 4.2.0
++
+   autoprefixer@10.4.21(postcss@8.5.6):
+     dependencies:
+       browserslist: 4.26.0
+@@ -17055,6 +17138,13 @@ snapshots:
+       camelcase-css: 2.0.1
+       postcss: 8.5.6
+ 
++  postcss-load-config@4.0.2(postcss@8.5.28):
++    dependencies:
++      lilconfig: 3.1.3
++      yaml: 2.8.1
++    optionalDependencies:
++      postcss: 8.5.28
++
+   postcss-load-config@4.0.2(postcss@8.5.6):
+     dependencies:
+       lilconfig: 3.1.3
+@@ -18051,6 +18141,20 @@ snapshots:
+       svelte: 3.59.2
+       tiny-glob: 0.2.9
+ 
++  svelte-preprocess@5.1.4(@babel/core@7.28.5)(postcss-load-config@4.0.2(postcss@8.5.28))(postcss@8.5.28)(svelte@3.59.2)(typescript@5.9.3):
++    dependencies:
++      '@types/pug': 2.0.10
++      detect-indent: 6.1.0
++      magic-string: 0.30.19
++      sorcery: 0.11.1
++      strip-indent: 3.0.0
++      svelte: 3.59.2
++    optionalDependencies:
++      '@babel/core': 7.28.5
++      postcss: 8.5.28
++      postcss-load-config: 4.0.2(postcss@8.5.28)
++      typescript: 5.9.3
++
+   svelte-preprocess@5.1.4(@babel/core@7.28.5)(postcss-load-config@4.0.2(postcss@8.5.6))(postcss@8.5.6)(svelte@3.59.2)(typescript@4.9.5):
+     dependencies:
+       '@types/pug': 2.0.10
+@@ -18876,7 +18980,7 @@ snapshots:
+       esbuild: 0.25.9
+       fdir: 6.5.0(picomatch@4.0.3)
+       picomatch: 4.0.3
+-      postcss: 8.5.6
++      postcss: 8.5.28
+       rollup: 4.50.2
+       tinyglobby: 0.2.15
+     optionalDependencies:
+@@ -18892,7 +18996,7 @@ snapshots:
+       esbuild: 0.25.9
+       fdir: 6.5.0(picomatch@4.0.3)
+       picomatch: 4.0.3
+-      postcss: 8.5.6
++      postcss: 8.5.28
+       rollup: 4.50.2
+       tinyglobby: 0.2.15
+     optionalDependencies:
+@@ -18908,7 +19012,7 @@ snapshots:
+       esbuild: 0.25.9
+       fdir: 6.5.0(picomatch@4.0.7)
+       picomatch: 4.0.7
+-      postcss: 8.5.6
++      postcss: 8.5.28
+       rollup: 4.50.2
+       tinyglobby: 0.2.17
+     optionalDependencies:
+@@ -18924,7 +19028,7 @@ snapshots:
+       esbuild: 0.25.9
+       fdir: 6.5.0(picomatch@4.0.7)
+       picomatch: 4.0.7
+-      postcss: 8.5.6
++      postcss: 8.5.28
+       rollup: 4.50.2
+       tinyglobby: 0.2.17
+     optionalDependencies:
+@@ -18956,7 +19060,7 @@ snapshots:
+       esbuild: 0.25.9
+       fdir: 6.5.0(picomatch@4.0.3)
+       picomatch: 4.0.3
+-      postcss: 8.5.6
++      postcss: 8.5.28
+       rollup: 4.50.2
+       tinyglobby: 0.2.15
+     optionalDependencies:
+@@ -18972,7 +19076,7 @@ snapshots:
+       esbuild: 0.25.9
+       fdir: 6.5.0(picomatch@4.0.3)
+       picomatch: 4.0.3
+-      postcss: 8.5.6
++      postcss: 8.5.28
+       rollup: 4.50.2
+       tinyglobby: 0.2.15
+     optionalDependencies:
+@@ -18988,7 +19092,7 @@ snapshots:
+       esbuild: 0.27.2
+       fdir: 6.5.0(picomatch@4.0.3)
+       picomatch: 4.0.3
+-      postcss: 8.5.6
++      postcss: 8.5.28
+       rollup: 4.50.2
+       tinyglobby: 0.2.15
+     optionalDependencies:
+@@ -19004,7 +19108,7 @@ snapshots:
+       esbuild: 0.27.2
+       fdir: 6.5.0(picomatch@4.0.3)
+       picomatch: 4.0.3
+-      postcss: 8.5.6
++      postcss: 8.5.28
+       rollup: 4.50.2
+       tinyglobby: 0.2.15
+     optionalDependencies:
+@@ -19020,7 +19124,7 @@ snapshots:
+       esbuild: 0.27.2
+       fdir: 6.5.0(picomatch@4.0.3)
+       picomatch: 4.0.3
+-      postcss: 8.5.6
++      postcss: 8.5.28
+       rollup: 4.50.2
+       tinyglobby: 0.2.15
+     optionalDependencies:
+@@ -19093,7 +19197,7 @@ snapshots:
+     dependencies:
+       '@types/chai': 5.2.2
+       '@vitest/expect': 3.2.4
+-      '@vitest/mocker': 3.2.4(vite@6.4.1(@types/node@24.10.4)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1))
++      '@vitest/mocker': 3.2.4(vite@7.3.1(@types/node@24.10.4)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1))
+       '@vitest/pretty-format': 3.2.4
+       '@vitest/runner': 3.2.4
+       '@vitest/snapshot': 3.2.4
+@@ -19111,7 +19215,7 @@ snapshots:
+       tinyglobby: 0.2.15
+       tinypool: 1.1.1
+       tinyrainbow: 2.0.0
+-      vite: 6.4.1(@types/node@24.10.4)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1)
++      vite: 7.3.1(@types/node@24.10.4)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1)
+       vite-node: 3.2.4(@types/node@24.10.4)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1)
+       why-is-node-running: 2.3.0
+     optionalDependencies:
+@@ -19136,7 +19240,7 @@ snapshots:
+     dependencies:
+       '@types/chai': 5.2.2
+       '@vitest/expect': 3.2.4
+-      '@vitest/mocker': 3.2.4(vite@6.4.1(@types/node@24.3.0)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1))
++      '@vitest/mocker': 3.2.4(vite@7.3.1(@types/node@24.3.0)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1))
+       '@vitest/pretty-format': 3.2.4
+       '@vitest/runner': 3.2.4
+       '@vitest/snapshot': 3.2.4
+@@ -19154,7 +19258,7 @@ snapshots:
+       tinyglobby: 0.2.15
+       tinypool: 1.1.1
+       tinyrainbow: 2.0.0
+-      vite: 6.4.1(@types/node@24.3.0)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1)
++      vite: 7.3.1(@types/node@24.3.0)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1)
+       vite-node: 3.2.4(@types/node@24.3.0)(jiti@2.6.1)(lightningcss@1.33.0)(terser@5.44.1)(yaml@2.8.1)
+       why-is-node-running: 2.3.0
+     optionalDependencies:
+diff --git a/pnpm-workspace.yaml b/pnpm-workspace.yaml
+index e8be154a..187ef465 100644
+--- a/pnpm-workspace.yaml
++++ b/pnpm-workspace.yaml
+@@ -13,6 +13,7 @@ packages:
+     - app/ui-common
+     - app/nextgraph
+     - engine/broker/auth
++    - engine/broker/wallet
+     - infra/ngaccount/web
+     - infra/ngapp/web
+     - infra/ngnet/bootstrap
+diff --git a/sdk/js/lib-wasm/Cargo.toml b/sdk/js/lib-wasm/Cargo.toml
+index baf611a1..d8b0d991 100644
+--- a/sdk/js/lib-wasm/Cargo.toml
++++ b/sdk/js/lib-wasm/Cargo.toml
+@@ -46,7 +46,7 @@ ng-net = { path = "../../../engine/net" }
+ ng-client-ws = { path = "../../../engine/client-ws" }
+ ng-wallet = { path = "../../../engine/wallet" }
+ nextgraph = { path = "../../rust" }
+-oxrdf = { git = "https://git.nextgraph.org/NextGraph/oxigraph.git",  branch="main", features = ["rdf-star", "oxsdatatypes"] }
++ng-oxigraph = { path = "../../../engine/oxigraph" }
+ 
+ 
+ [target.'cfg(target_arch = "wasm32")'.dependencies]
+diff --git a/sdk/js/lib-wasm/src/lib.rs b/sdk/js/lib-wasm/src/lib.rs
+index 1c5ea1e7..6461e75d 100644
+--- a/sdk/js/lib-wasm/src/lib.rs
++++ b/sdk/js/lib-wasm/src/lib.rs
+@@ -36,7 +36,7 @@ use async_std::stream::StreamExt;
+ use futures::channel::mpsc;
+ use futures::SinkExt;
+ use js_sys::{Array, Object};
+-use oxrdf::Triple;
++use ng_oxigraph::oxrdf::Triple;
+ use sys_locale::get_locales;
+ use wasm_bindgen::prelude::*;
+ use wasm_bindgen_futures::future_to_promise;
+diff --git a/sdk/js/lib-wasm/src/model.rs b/sdk/js/lib-wasm/src/model.rs
+index eaabcd2d..8745dbec 100644
+--- a/sdk/js/lib-wasm/src/model.rs
++++ b/sdk/js/lib-wasm/src/model.rs
+@@ -5,8 +5,8 @@
+ #![allow(dead_code, clippy::inherent_to_string, clippy::unused_self)]
+ 
+ use js_sys::{Error, Reflect, UriError};
+-use oxrdf::Triple;
+-use oxrdf::*;
++use ng_oxigraph::oxrdf::Triple;
++use ng_oxigraph::oxrdf::*;
+ use wasm_bindgen::prelude::*;
+ use wasm_bindgen::JsValue;
+ 

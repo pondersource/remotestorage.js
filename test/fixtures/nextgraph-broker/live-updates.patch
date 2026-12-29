@@ -1,0 +1,34 @@
+diff --git a/sdk/rust/src/local_broker.rs b/sdk/rust/src/local_broker.rs
+index f5936dc2..1d89423f 100644
+--- a/sdk/rust/src/local_broker.rs
++++ b/sdk/rust/src/local_broker.rs
+@@ -2550,6 +2550,7 @@ pub async fn user_connect_with_device_info(
+         //TODO: on tauri (or forward in local broker, or CLI), prefer a Public to a Domain. Domain always comes first though, so we need to reorder the list
+         //TODO: use site.bootstraps to order the list of brokerInfo.
+         local_broker.stop_pump().await;
++        let mut already_connected = false;
+         for broker_info in brokers {
+             match broker_info {
+                 BrokerInfoV0::ServerV0(server) => {
+@@ -2579,6 +2580,8 @@ pub async fn user_connect_with_device_info(
+                                 )
+                                 .await;
+                             log_debug!("broker.connect : {:?}", res);
++                            already_connected =
++                                matches!(res, Err(ProtocolError::PeerAlreadyConnected));
+ 
+                             tried = Some((
+                                 user_id.clone(),
+@@ -2617,6 +2620,12 @@ pub async fn user_connect_with_device_info(
+                             break;
+                         } else {
+                             log_debug!("Failed connection {:?}", tried);
++                            if already_connected {
++                                // The existing connection is still in use, and its pump was
++                                // stopped above. Without this, no event would be delivered anymore.
++                                local_broker.start_pump().await;
++                                break;
++                            }
+                         }
+                     }
+                 }
