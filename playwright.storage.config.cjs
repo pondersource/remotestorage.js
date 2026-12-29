@@ -14,5 +14,6 @@ module.exports = {
   workers: Number(process.env.STORAGE_TEST_WORKERS || 3),
   reporter: 'list',
   use: { headless: true, trace: 'off' },
-  projects: backends.map(name => ({ name, use: { backendName: name } }))
+  // The SAI test server has a self-signed certificate.
+  projects: backends.map(name => ({ name, use: { backendName: name, ignoreHTTPSErrors: name === 'sai' } }))
 };

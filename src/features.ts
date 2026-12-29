@@ -51,7 +51,7 @@ const Features = {
       this.featureModules.Solid = this.constructor.Solid;
     }
 
-    for (const name of ['LWS', 'OneDrive', 'NextGraph', 'Atomic']) {
+    for (const name of ['LWS', 'SAI', 'OneDrive', 'NextGraph', 'Atomic']) {
       if (this.constructor[name]) { this.featureModules[name] = this.constructor[name]; }
     }
 
@@ -262,7 +262,7 @@ const Features = {
         if (this._initGeneration !== generation) { return; }
       }
 
-      if (!this.hasFeature('Authorize') || ['solid', 'lws', 'onedrive', 'nextgraph', 'atomic'].includes(this.backend)) {
+      if (!this.hasFeature('Authorize') || ['solid', 'lws', 'onedrive', 'nextgraph', 'atomic', 'sai'].includes(this.backend)) {
         this.remote.stopWaitingForToken();
       }
     }

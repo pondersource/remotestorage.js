@@ -43,6 +43,8 @@ class LWS extends RemoteBase implements Remote {
   private refreshing: Promise<void>;
   private bridged = false;
   private paths: LWSPathMap;
+  /** Files can only be found through the index, because their addresses say nothing about their names. */
+  private indexOnly = false;
   private openID: LWSOpenID;
   private openIDOptions: string;
 
@@ -199,11 +201,39 @@ class LWS extends RemoteBase implements Remote {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ href: this.storageURL })); } catch { /* unavailable */ }
   }
 
+  /**
+   * Use one container inside a storage, without making this the remote of rs.js.
+   * The SAI backend does this for each module.
+   * @internal
+   */
+  async openContainer(container: string, provider: LWSCredentialProvider): Promise<void> {
+    this.setStorageURL(container);
+    this.setCredentialProvider(provider);
+    const generation = ++this.generation;
+    const discovery = { ...await discoverLWS(container, { fetch: this.request }), root: container };
+    await this.authenticate(discovery, generation);
+    if (generation !== this.generation) { throw new Error('LWS connection was cancelled.'); }
+    this.discovery = discovery;
+    this.href = container;
+    this.indexOnly = true;
+    this.connected = true;
+    this.paths = new LWSPathMap(discovery.storage, container, this.send.bind(this),
+      { slug: () => crypto.randomUUID(), exactFormats: true });
+  }
+
+  /** @internal */
+  closeContainer(): void {
+    this.generation++;
+    this.connected = false;
+    this.token = undefined;
+  }
+
   getFileURL(path: string): string {
     if (!this.href) { throw new Error('LWS is not connected.'); }
     const relative = path.replace(/^\//, '');
     if (relative.split('/').some(part => part === '.' || part === '..')) { throw new Error('Invalid LWS resource path.'); }
     if (this.paths?.lookup('/' + relative)) { return this.paths.lookup('/' + relative); }
+    if (this.indexOnly) { return undefined; }
     if (!relative) { return this.href; }
     if (!isURLPath(relative)) { return undefined; }
     if (!new URL(this.href).pathname.endsWith('/') || new URL(this.href).search) { return undefined; }
@@ -228,6 +258,8 @@ class LWS extends RemoteBase implements Remote {
         cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(15000) });
       if (generation !== this.generation) { throw new Error('LWS connection was cancelled.'); }
       this.online = true;
+      // A SAI storage answers 403 for a record that no longer exists, because the grant has nothing on it.
+      if (response.status === 403 && this.indexOnly && url !== this.href && await this.paths.missing(url)) { return new Response(null, { status: 404 }); }
       return response;
     } catch (error) { this.online = false; throw error; }
   }

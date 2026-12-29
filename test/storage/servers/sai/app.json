@@ -1,0 +1,1 @@
+{"base":"https://rsapp/","name":"rs.js storage test","redirectUris":["http://localhost:18500/","http://localhost:18501/","http://localhost:18502/"],"modules":{"stress":{"access":"rw","label":"Test files"}}}

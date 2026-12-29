@@ -30,7 +30,19 @@ class LWSPathMap {
   private storage: string;
   private root: string;
   private send: Send;
-  constructor(storage: string, root: string, send: Send) { this.storage = storage; this.root = root; this.send = send; }
+  /** Whether a member is an index, for those that a HEAD request answered. That never changes. */
+  private known = new Map<string, boolean>();
+  private changes = 0;
+  private loading: Promise<Index>;
+  private slug: (name: string) => string;
+  private exactFormats: boolean;
+  /**
+   * `slug`: some servers accept only an identifier of their own form, and not a name.
+   * `exactFormats`: the listing always has the media type that a member was stored with.
+   */
+  constructor(storage: string, root: string, send: Send, { slug = (name: string): string => name, exactFormats = false } = {}) {
+    this.storage = storage; this.root = root; this.send = send; this.slug = slug; this.exactFormats = exactFormats;
+  }
 
   private resource(value: string, base = this.root): string {
     const url = new URL(value, base);
@@ -97,7 +109,9 @@ class LWSPathMap {
       if (types.includes('Container') || types.includes('https://www.w3.org/ns/lws#Container')) { continue; }
       const type = item.format?.split(';')[0].trim().toLowerCase();
       if (type === INDEX_MEDIA_TYPE) { candidates.add(item.id); }
-      else if (!type || type === 'application/octet-stream') { unknown.push(item.id); }
+      else if (!type || (type === 'application/octet-stream' && !this.exactFormats)) {
+        if (!this.known.has(item.id)) { unknown.push(item.id); } else if (this.known.get(item.id)) { candidates.add(item.id); }
+      }
     }
     // Some container projections lose a member's stored media type. HEAD is
     // authoritative and avoids downloading arbitrary native/binary resources.
@@ -110,6 +124,7 @@ class LWSPathMap {
         if (!response.ok) { throw new Error('Cannot discover an LWS member media type (HTTP ' + response.status + ').'); }
         const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
         if (!type) { throw new Error('The LWS member did not expose its media type.'); }
+        this.known.set(url, type === INDEX_MEDIA_TYPE);
         if (type === INDEX_MEDIA_TYPE) { candidates.add(url); }
       }
     };
@@ -124,8 +139,19 @@ class LWSPathMap {
    * or the first by URL when all are empty. Before a write the empty others go.
    * Nothing tells who created an index, so two with files are never merged.
    */
-  async load(writing = false): Promise<Index> {
+  load(writing = false): Promise<Index> {
+    if (writing) { return this.reload(true); }
+    // A sync round reads many files at once. One look at the index is enough for all of them.
+    if (!this.loading) {
+      const loading = this.reload(false).finally(() => { if (this.loading === loading) { this.loading = undefined; } });
+      this.loading = loading;
+    }
+    return this.loading;
+  }
+
+  private async reload(writing: boolean): Promise<Index> {
     for (let attempt = 0; attempt < 5; attempt++) {
+      const changes = this.changes;
       const urls = await this.indexCandidates(await this.rootItems());
       const found = await Promise.all(urls.map(url => this.read(url)));
       if (found.includes(undefined)) { continue; }
@@ -133,6 +159,8 @@ class LWSPathMap {
       if (filled.length > 1) { throw new Error('Multiple rs.js LWS indexes with files were found. Resolve this setup conflict before syncing.'); }
       const chosen = filled[0] || found.sort((a, b) => a.url < b.url ? -1 : 1)[0];
       if (writing && !(await this.removeEmpty(found.filter(index => index !== chosen)))) { continue; }
+      // This may be from before a change that was saved in the meantime.
+      if (changes !== this.changes) { attempt--; continue; }
       this.indexes = urls;
       this.cache = chosen;
       return chosen;
@@ -166,7 +194,7 @@ class LWSPathMap {
   private async ensure(): Promise<Index> {
     const existing = await this.load(true);
     if (existing) { return existing; }
-    const response = await this.send(this.root, { method: 'POST', headers: { 'Content-Type': INDEX_MEDIA_TYPE, Slug: 'remotestorage-index.json' }, body: this.body({}) });
+    const response = await this.send(this.root, { method: 'POST', headers: { 'Content-Type': INDEX_MEDIA_TYPE, Slug: this.slug('remotestorage-index.json') }, body: this.body({}) });
     await this.created(response, this.root);
     // Scan again: another client may have created an index too, and then only one of them stays.
     const index = await this.load(true);
@@ -174,10 +202,11 @@ class LWSPathMap {
     return index;
   }
 
-  private async change(path: string, expected: string, value?: string): Promise<boolean> {
+  /** `loaded` is an index that load(true) returned a moment ago. If-Match tells when it is out of date. */
+  private async change(path: string, expected: string, value?: string, loaded?: Index): Promise<boolean> {
     for (let attempt = 0; attempt < 5; attempt++) {
       // An index that became empty can have been removed as a duplicate.
-      const current = value ? await this.ensure() : await this.load(true);
+      const current = (!attempt && loaded) || (value ? await this.ensure() : await this.load(true));
       if (!current) { return false; }
       if (current.entries[path] !== expected) { return false; }
       if (value && Object.keys(current.entries).some(key => key.startsWith(path + '/') || path.startsWith(key + '/'))) { return false; }
@@ -187,7 +216,11 @@ class LWSPathMap {
         headers: { 'Content-Type': INDEX_MEDIA_TYPE, 'If-Match': current.revision }, body: this.body(entries) });
       if ([404, 410, 412].includes(response.status)) { continue; }
       if (!response.ok) { throw new Error('Could not commit the rs.js LWS index (HTTP ' + response.status + ').'); }
-      this.cache = undefined;
+      // Synchronous BaseClient.getItemURL callers use the cache, so it must be complete here.
+      this.changes++;
+      this.loading = undefined;
+      const revision = response.headers.get('etag');
+      if (revision && !revision.startsWith('W/')) { this.cache = { url: current.url, revision, entries }; } else { await this.load(); }
       return true;
     }
     throw new Error('The rs.js LWS index kept changing. Try syncing again.');
@@ -198,19 +231,17 @@ class LWSPathMap {
     const operation = this.writes.then(async () => {
       const index = await this.ensure();
       if (index.entries[path] !== expected || Object.keys(index.entries).some(key => key.startsWith(path + '/') || path.startsWith(key + '/'))) { return new Response(null, { status: 412 }); }
-      const response = await this.send(this.root, { method: 'POST', headers: { 'Content-Type': contentType, Slug: encodeURIComponent(path.split('/').pop()) }, body });
+      const response = await this.send(this.root, { method: 'POST', headers: { 'Content-Type': contentType, Slug: this.slug(encodeURIComponent(path.split('/').pop())) }, body });
       if (response.status !== 201) { return response; }
       const url = await this.created(response, this.root);
       // POST is intentionally never retried. On an indeterminate commit failure the
       // resource is retained, since a successful index write may have lost its response.
-      if (!(await this.change(path, expected, url))) {
+      if (!(await this.change(path, expected, url, index))) {
         const head = await this.send(url, { method: 'HEAD' });
         const etag = head.headers.get('etag');
         if (head.ok && etag && !etag.startsWith('W/')) { await this.send(url, { method: 'DELETE', headers: { 'If-Match': etag } }); }
         return new Response(null, { status: 412 });
       }
-      // Refresh the map for synchronous BaseClient.getItemURL callers.
-      await this.load();
       return response;
     });
     this.writes = operation.catch(() => {});
@@ -218,8 +249,15 @@ class LWSPathMap {
   }
 
   async forget(path: string, url: string): Promise<void> {
-    await this.change(path, url);
-    await this.load();
+    // Not at the same time as a new file, because both start from the index that they last saw.
+    const operation = this.writes.then(() => this.change(path, url));
+    this.writes = operation.catch(() => {});
+    await operation;
+  }
+
+  /** True only when the root can be read and does not have this member. */
+  async missing(url: string): Promise<boolean> {
+    try { return !(await this.rootItems()).some(item => item.id === url); } catch { return false; }
   }
 
   lookup(path: string): string { return this.cache?.entries[path]; }

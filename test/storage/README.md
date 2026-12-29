@@ -22,6 +22,7 @@ the report says what to install.
 | `remotestorage` | Real: Armadietto 0.6.7 | `npm run test:storage:servers` |
 | `solid` | Real: Community Solid Server 7.3.1, with its own login | `npm run test:storage:servers` |
 | `lws` | Real: ebremer/lws-server with our two patches, without a login | JDK 25 and the build in `test/fixtures/lws-server/README.md`. Set `LWS_SERVER_DIR` to the checkout, and `LWS_JAVA_HOME` if `java` is older. |
+| `sai` | Real: hackers4peace/sai-js with our patch, and its own login | `test/storage/servers/sai/setup.sh` (needs Docker), see the README there |
 | `nextcloud` | Real: Nextcloud 34 with the remoteStorage app 0.3.2, on SQLite | `test/storage/servers/nextcloud-setup.sh <directory>` (needs PHP 8.2 or later), then set `NEXTCLOUD_DIR` to that directory |
 | `atomic` | Real: AtomicServer 0.42.6. The test approves the app's key itself, not through the Atomic app. | `test/storage/servers/atomic-setup.sh` |
 | `nextgraph` | Fake wallet and broker, behind the real NextGraph SDK | nothing |
