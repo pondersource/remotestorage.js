@@ -108,6 +108,8 @@ module.exports = {
   known: {
     'content type with parameters': 'Community Solid Server 7.3.1 drops the quotes around parameter values.',
     'ten folders deep, and gone after deleting the only file': 'rs.js watches at most ' +
-      '8 paths on a pod, so a deletion this deep takes a minute to arrive.'
+      '8 paths on a pod, so a deletion this deep takes a minute to arrive.',
+    'the other browser deletes the file while an upload is on its way': 'Community Solid Server 7.3.1 ignores ' +
+      'If-Match when the file is gone, so the edit creates it again. rs.js looks first, but cannot close the gap.'
   }
 };

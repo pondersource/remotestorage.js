@@ -27,11 +27,13 @@ the report says what to install.
 | `atomic` | Real: AtomicServer 0.42.6. The test approves the app's key itself, not through the Atomic app. | `test/storage/servers/atomic-setup.sh` |
 | `nextgraph` | Fake wallet and broker, behind the real NextGraph SDK | nothing |
 | `dropbox` | Fake of the API v2 | nothing |
-| `googledrive` | Fake of the Drive API calls that rs.js uses | nothing |
-| `onedrive` | Fake of Microsoft Graph and the sign-in page, behind the real MSAL popup | nothing |
+| `googledrive` | [google-drive-mock](https://github.com/pubkey/google-drive-mock) 1.3.3, with our sign-in page | `npm run test:storage:servers` |
+| `onedrive` | [microsoft-onedrive-mock](https://github.com/pubkey/microsoft-onedrive-mock) 1.1.1, with our sign-in page behind the real MSAL popup | `npm run test:storage:servers` |
 
-A fake answers the way the provider documents it. It cannot show where the real
-service differs, so a pass there says less than a pass on a real server.
+The Google Drive and OneDrive mocks are open source, and their author compares
+them with the real services. `servers/googledrive.cjs` and `servers/onedrive.cjs`
+list what we add. Our own Dropbox and NextGraph fakes answer the way the provider
+documents it. A pass on a mock or a fake says less than a pass on a real server.
 
 ## Adding a backend
 

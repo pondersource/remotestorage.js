@@ -1,24 +1,28 @@
 const { randomUUID } = require('node:crypto');
-const { startFake, FOLDER } = require('../servers/googledrive-fake.cjs');
+const { startGoogleDrive, FOLDER } = require('../servers/googledrive.cjs');
+const { serverModule } = require('../servers.cjs');
 
 const clientId = 'storage-test.apps.googleusercontent.com';
 const google = /^https:\/\/(www\.googleapis|accounts\.google)\.com(?=\/)/;
 
 module.exports = {
-  server: 'A fake of the Google Drive API v2 calls and the v3 change feed that rs.js uses. Google offers no local server.',
+  server: 'google-drive-mock 1.3.3, an open source copy of the Google Drive API. The sign-in page is ours. Google offers no local server.',
 
-  start: ({ workerIndex }) => startFake({ port: 18800 + workerIndex, clientId }),
-  stop: fake => fake.close(),
+  unavailable: () => serverModule.missing('google-drive-mock'),
+  start: ({ workerIndex }) => startGoogleDrive({ port: 18800 + workerIndex, clientId }),
+  stop: handle => handle.close(),
 
   /** A Drive without remoteStorage data, but with the personal files that people have. */
-  async createAccount(fake) {
+  async createAccount(handle) {
     const email = randomUUID().slice(0, 8) + '@example.test';
-    const drive = fake.createDrive(email);
-    const oldFolder = drive.insert({ title: 'remotestorage', mimeType: FOLDER, trashed: true });
-    drive.insert({ title: 'old.txt', mimeType: 'text/plain', parents: [{ id: oldFolder.id }] }, Buffer.from('in the trash'));
-    for (const title of ['Holiday', 'Holiday', 'Invoice 12/2025', 'remotestorage', 'a', 'b']) {
-      drive.insert({ title, mimeType: 'text/plain' }, Buffer.from('personal'));
-    }
+    const call = handle.createDrive(email);
+    const insert = (title, parent) => call('POST', '/upload/drive/v2/files?uploadType=multipart', { type: 'multipart/related; boundary=part',
+      body: ['', 'Content-Type: application/json', '', JSON.stringify({ title, parents: parent && [{ id: parent }] }),
+        '--part', 'Content-Type: text/plain', '', 'personal', '--part--'].join('\r\n').replace(/^/, '--part') });
+    const oldFolder = await call('POST', '/drive/v2/files', { body: { title: 'remotestorage', mimeType: FOLDER } });
+    await insert('old.txt', oldFolder.id);
+    await call('POST', '/drive/v2/files/' + oldFolder.id + '/trash');
+    for (const title of ['Holiday', 'Holiday', 'Invoice 12/2025', 'remotestorage', 'a', 'b']) { await insert(title); }
     return { email };
   },
 
@@ -34,15 +38,15 @@ module.exports = {
   },
 
   isStorage: url => google.test(url),
-  rewrite: (url, fake) => url.replace(google, fake.origin),
+  rewrite: (url, handle) => url.replace(google, handle.origin),
 
-  // A resumable upload first asks for an address, and that stores nothing. The
-  // PUT of the bytes to that address (it has an upload_id) is the one that commits.
+  // An edit is one PUT. For a new file a resumable upload first asks for an address, and
+  // that stores nothing. The PUT of the bytes to that address (it has an upload_id) commits.
   // Creating a folder is left out, or the faults would hit the folder
   // /remotestorage/ of a new account and never the upload itself.
   isWrite(request) {
     const url = new URL(request.url());
-    if (url.pathname.startsWith('/upload/')) { return request.method() === 'PUT' && url.searchParams.has('upload_id'); }
+    if (url.pathname.startsWith('/upload/')) { return request.method() === 'PUT' && (url.searchParams.has('upload_id') || url.searchParams.get('uploadType') === 'multipart'); }
     return request.method() === 'DELETE' || (request.method() === 'POST' && url.pathname.endsWith('/permissions'));
   },
 
