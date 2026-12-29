@@ -30,6 +30,7 @@ class SAI extends RemoteBase implements Remote {
   private storages = new Map<string, Promise<LWS>>();
   private generation = 0;
   private bridged = false;
+  private clearing: Promise<void>;
 
   constructor(rs) {
     super(rs);
@@ -60,7 +61,7 @@ class SAI extends RemoteBase implements Remote {
     }
     if (settings.userAddress === null) {
       this.webId = this.userAddress = undefined;
-      if (this.session) { this.session.clear().catch(() => undefined); }
+      this.clearing = this.session?.clear().catch(() => undefined);
       try { localStorage.removeItem(SETTINGS_KEY); sessionStorage.removeItem(ASKED_KEY); } catch { /* unavailable */ }
     }
   }
@@ -309,7 +310,10 @@ class SAI extends RemoteBase implements Remote {
   }
 
   static _rs_init(rs): void {
+    // Disconnecting starts all features again. What the app configured stays.
+    const options = rs.sai?.options;
     rs.sai = new SAI(rs);
+    if (options) { rs.sai.configureApp(options); }
     try {
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
       if (saved?.webId) { rs.sai.setWebID(saved.webId); }
@@ -322,9 +326,12 @@ class SAI extends RemoteBase implements Remote {
 
   static _rs_supported(): boolean { return typeof globalThis.fetch === 'function' && typeof indexedDB !== 'undefined'; }
 
-  static _rs_cleanup(rs): void {
+  static _rs_cleanup(rs): Promise<void> {
     if (rs._saiPreviousRemote) { rs.remote = rs._saiPreviousRemote; delete rs._saiPreviousRemote; }
-    if (rs.sai) { rs.sai.configure({ userAddress: null, token: null }); }
+    if (!rs.sai) { return undefined; }
+    rs.sai.configure({ userAddress: null, token: null });
+    // Otherwise this could remove what the next sign-in has just stored.
+    return rs.sai.clearing;
   }
 }
 

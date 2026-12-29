@@ -8,7 +8,7 @@ mkdir -p .data/ui
 if [ ! -d .data/sai-js ]; then
   git clone https://github.com/hackers4peace/sai-js.git .data/sai-js
   git -C .data/sai-js checkout --quiet "$revision"
-  git -C .data/sai-js apply "$PWD/create-registrations.patch"
+  git -C .data/sai-js apply "$PWD/sai-js.patch"
 fi
 
 # Keys that exist on this computer only.

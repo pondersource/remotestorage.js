@@ -75,6 +75,28 @@ test('a new file starts from the index as last seen, also when another client ch
   assert.equal((await a.get('/two')).body, 'two');
   assert.equal([...server.resources.values()].filter(r => r.type !== media).length, 3);
 });
+test('a change that another client overwrote on a server without real compare-and-swap is saved again', async t => {
+  const server = await createServer(); t.after(server.close);
+  const lws = await client(server); await lws.put('/seed', 'seed', 'text/plain');
+  const send = lws.request;
+  let lost = 0;
+  // Two clients saved at the same moment. Both got an answer that it worked, and the other one was last.
+  lws.request = async (url, init = {}) => {
+    if (init.method === 'PUT' && !lost++) { return new Response(null, { status: 204 }); }
+    return send(url, init);
+  };
+  assert.equal((await lws.put('/mine', 'mine', 'text/plain', { ifNoneMatch: '*' })).statusCode, 201);
+  assert.equal(lost, 2);
+  assert.deepEqual(Object.keys((await (await client(server)).get('/')).body).sort(), ['mine', 'seed']);
+});
+test('an upload for a file that was deleted on its way is a conflict', async t => {
+  const server = await createServer(); t.after(server.close);
+  const lws = await client(server); await lws.put('/shared', 'base', 'text/plain');
+  const { revision } = await lws.get('/shared');
+  const send = lws.request;
+  lws.request = async (url, init = {}) => init.method === 'PUT' ? new Response(null, { status: 404 }) : send(url, init);
+  assert.equal((await lws.put('/shared', 'mine', 'text/plain', { ifMatch: revision })).statusCode, 412);
+});
 test('a new file after another client deleted all others is not lost', async t => {
   const server = await createServer(); t.after(server.close);
   const a = await client(server); await a.put('/seed', 'seed', 'text/plain');

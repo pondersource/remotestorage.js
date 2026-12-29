@@ -156,6 +156,20 @@ describe('SAI', () => {
       expect(await failure(sai.get('/notes/a.txt'))).to.match(/not connected/);
       expect(localStorage.getItem('remotestorage:sai')).to.equal(null);
     });
+
+    it('can be connected again after a disconnect without configuring the app again', async () => {
+      const { rs } = sai;
+      rs.sai = sai;
+      let cleared = false;
+      sai.session.clear = async () => { await new Promise(resolve => { setTimeout(resolve, 5); }); cleared = true; };
+      await SAI._rs_cleanup(rs);
+      expect(cleared).to.equal(true);
+      SAI._rs_init(rs);
+      expect(rs.sai).not.to.equal(sai);
+      expect(rs.sai.options).to.deep.equal(sai.options);
+      expect(rs.sai.session).to.be.an('object');
+      expect(rs.sai.webId).to.equal(undefined);
+    });
   });
 
   describe('files in a registration', () => {

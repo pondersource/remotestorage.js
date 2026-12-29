@@ -234,6 +234,9 @@ class LWSPathMap {
       if (revision && !revision.startsWith('W/')) { this.cache = { url: current.url, revision, entries }; }
       else {
         const saved = await this.read(current.url);
+        // Not every server checks If-Match and saves in one step, so two clients can both hear that
+        // their version was saved. The one whose change is gone saves it again.
+        if (saved && saved.entries[path] !== value) { this.cache = saved; continue; }
         // Without its files the index may no longer be the one in use.
         if (saved && Object.keys(saved.entries).length) { this.cache = saved; } else { await this.load(); }
       }

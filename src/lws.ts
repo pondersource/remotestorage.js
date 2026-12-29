@@ -374,7 +374,10 @@ class LWS extends RemoteBase implements Remote {
     if (options.ifNoneMatch === '*') { return { statusCode: 412 }; }
     const headers = this.conditions(options);
     headers.set('Content-Type', contentType);
-    return this.result(await this.send(url, { method: 'PUT', headers, body: body as BodyInit }));
+    const response = await this.send(url, { method: 'PUT', headers, body: body as BodyInit });
+    // Someone deleted it after the check above, so this version no longer exists.
+    if (options.ifMatch && [404, 410].includes(response.status)) { return { statusCode: 412 }; }
+    return this.result(response);
   }
 
   async delete(path: string, options: { ifMatch?: string } = {}): Promise<RemoteResponse> {

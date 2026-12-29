@@ -16,9 +16,14 @@ made on your computer. The certificate is the self-signed one of sai-js.
 
 ## Our patch
 
-`create-registrations.patch`: an app that asks for a kind of data that the user does not have yet got an
-approval but no access, because nothing in sai-js creates the data registration for it. The worker then
-stops with "no access grants were generated!". The patch creates it in the user's first storage.
+`sai-js.patch` changes two things:
+
+- An app that asks for a kind of data that the user does not have yet got an approval but no access, because
+  nothing in sai-js creates the data registration for it. The worker then stops with "no access grants were
+  generated!". The patch creates it in the user's first storage.
+- The data server used no locks (`resource-locker/debug-void.json`), unlike the other servers of sai-js. Two apps
+  that saved the same file at the same moment, both with the right `If-Match`, both got 204, and one version was
+  lost. The patch uses the locks in memory.
 
 ## What we found in this version
 
