@@ -90,7 +90,7 @@ reader can use any storage, or none.
 | remoteStorage | Yes. The document is uploaded by the next sync, so also when it was stored offline. |
 | Solid | Yes, if the pod lets the app make the document public. Storing it needs a connection. |
 | Dropbox, Google Drive | Not yet. `getItemURL()` gives a link for people to open, but reading those from another app has not been verified. |
-| LWS | Not yet. |
+| LWS, SAI | Not yet. |
 | OneDrive, NextGraph, Atomic | No. Documents stay private. |
 
 ## Additional considerations

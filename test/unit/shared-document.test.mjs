@@ -235,7 +235,7 @@ describe('sharing from a connected storage', function () {
       .to.deep.equal({ ok: false, reason: 'No storage is connected.' });
   });
 
-  for (const backend of ['dropbox', 'googledrive', 'onedrive', 'lws', 'nextgraph', 'atomic']) {
+  for (const backend of ['dropbox', 'googledrive', 'onedrive', 'lws', 'nextgraph', 'atomic', 'sai']) {
     it('explains why ' + backend + ' cannot share, and does not touch the storage', async () => {
       const getItemURL = sinon.spy();
       const rs = storage(backend, { getItemURL });

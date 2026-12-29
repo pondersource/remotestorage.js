@@ -1,0 +1,94 @@
+diff --git a/packages/authorization-agent/src/grant-generation.ts b/packages/authorization-agent/src/grant-generation.ts
+index 40ea5879..445e8dc6 100644
+--- a/packages/authorization-agent/src/grant-generation.ts
++++ b/packages/authorization-agent/src/grant-generation.ts
+@@ -32,6 +32,7 @@ import {
+ } from '@hackers4peace/sai-utils'
+ import type { ScopeOfGrantTerm, WhatwgFetch } from '@hackers4peace/sai-utils'
+ 
++import { createDataRegistration } from './data-registration.ts'
+ import {
+   findInheritingAuthorizations,
+   getDataAuthorization,
+@@ -360,6 +361,60 @@ async function generateChildSourceGrantData(
+   return result
+ }
+ 
++/**
++ * The first app that needs a kind of data is authorized before the owner has any.
++ * Its registration, and those of the needs that inherit from it, are created in
++ * the owner's first storage. A retry finds what an earlier attempt created.
++ */
++async function ensureDataRegistrations(
++  data: DataAuthorizationData,
++  pods: Array<[string, string | undefined]>,
++  deps: DataModelDependencies,
++  transport: SparqlTransport
++): Promise<void> {
++  if (
++    data.hasDataRegistration ||
++    !pods.length ||
++    asScopeTerm(data.scopeOfAuthorization) === CONTEXT.SelectedFromRegistry
++  ) {
++    return
++  }
++  let home: string | undefined
++  const present = new Map<string, Set<string>>()
++  for (const [podUrl, endpoint] of pods) {
++    const podTransport = endpoint ? localSparqlTransport(endpoint) : transport
++    const registrations = await Promise.all(
++      (await listContained(podTransport, podUrl)).map((iri) =>
++        getDataRegistration(podTransport, iri)
++      )
++    )
++    present.set(podUrl, new Set(registrations.map((item) => item.registeredShapeTree)))
++    if (!home && present.get(podUrl)!.has(data.registeredShapeTree)) {
++      home = podUrl
++    }
++  }
++  home ??= pods[0]![0]
++  const inheriting = await inheritingAuthorizations(data, transport)
++  const wanted = new Set(
++    [data, ...inheriting].map((authorization) => authorization.registeredShapeTree)
++  )
++  for (const registeredShapeTree of wanted) {
++    if (present.get(home)!.has(registeredShapeTree)) {
++      continue
++    }
++    await createDataRegistration(
++      {
++        id: await mintResource(home, deps, true),
++        type: [INTEROP.DataRegistration],
++        registeredShapeTree,
++        contains: [],
++        partOf: home,
++      },
++      deps.fetch
++    )
++  }
++}
++
+ async function generateSourceAccessGrants(
+   data: DataAuthorizationData,
+   registrySet: RegistrySetData,
+@@ -377,6 +432,7 @@ async function generateSourceAccessGrants(
+   const pods: Array<[string, string | undefined]> = endpoints
+     ? [...endpoints.entries()]
+     : registrySet.hasDataRegistry.map((registry) => [registry.id, undefined])
++  await ensureDataRegistrations(data, pods, deps, transport)
+   for (const [podUrl, endpoint] of pods) {
+     const podTransport = endpoint ? localSparqlTransport(endpoint) : transport
+ 
+diff --git a/packages/components/config/data.json b/packages/components/config/data.json
+index 5a4984ab..a0fc5309 100644
+--- a/packages/components/config/data.json
++++ b/packages/components/config/data.json
+@@ -38,7 +38,7 @@
+     "css:config/util/index/default.json",
+     "css:config/util/logging/winston.json",
+     "css:config/util/representation-conversion/lws.json",
+-    "css:config/util/resource-locker/debug-void.json",
++    "css:config/util/resource-locker/memory.json",
+     "css:config/util/variables/default.json",
+     "css:config/storage/backend/data-accessors/file.json",
+     "css:config/storage/backend/data-accessors/sparql-endpoint.json",

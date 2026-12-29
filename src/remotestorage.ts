@@ -32,6 +32,7 @@ import type { SharedDocumentOptions } from './shared-document';
 import type { StorageInfo } from './interfaces/storage_info';
 import type { Sync } from './sync';
 import type LWS from './lws';
+import type SAI from './sai';
 import type OneDrive from './onedrive';
 import type NextGraph from './nextgraph';
 import type Atomic from './atomic';
@@ -90,7 +91,7 @@ const AUTHORIZED_SCOPE_KEY = 'remotestorage:authorized-scope';
 const PENDING_SCOPE_KEY = 'remotestorage:pending-scope';
 
 interface StoredScopeSettings {
-  backend?: 'remotestorage' | 'dropbox' | 'googledrive' | 'solid' | 'lws' | 'onedrive' | 'nextgraph' | 'atomic';
+  backend?: 'remotestorage' | 'dropbox' | 'googledrive' | 'solid' | 'lws' | 'onedrive' | 'nextgraph' | 'atomic' | 'sai';
   scope?: string;
 }
 
@@ -101,7 +102,8 @@ const CANNOT_SHARE: { [backend: string]: string } = {
   onedrive: 'Documents stored in OneDrive stay private.',
   lws: 'Sharing is not supported for LWS storage yet.',
   nextgraph: 'Documents stored in NextGraph stay private.',
-  atomic: 'Documents stored in Atomic stay private.'
+  atomic: 'Documents stored in Atomic stay private.',
+  sai: 'Sharing is not supported for SAI storage yet.'
 };
 
 interface ScopeChangeEvent {
@@ -393,6 +395,7 @@ export class RemoteStorage {
   /** Optional backend supplied by the Solid entry point. @internal */
   static Solid?: SolidFeature;
   static LWS?: typeof LWS;
+  static SAI?: typeof SAI;
   static OneDrive?: typeof OneDrive;
   static NextGraph?: typeof NextGraph;
   static AtomicPlugin?: boolean;
@@ -467,7 +470,7 @@ export class RemoteStorage {
 
   /**
    */
-  backend?: 'remotestorage' | 'dropbox' | 'googledrive' | 'solid' | 'lws' | 'onedrive' | 'nextgraph' | 'atomic';
+  backend?: 'remotestorage' | 'dropbox' | 'googledrive' | 'solid' | 'lws' | 'onedrive' | 'nextgraph' | 'atomic' | 'sai';
 
   /**
    * Depending on the chosen backend, this is either an instance of `WireClient`,
@@ -502,10 +505,12 @@ export class RemoteStorage {
   /** Solid backend, available with the optional Solid entry point. */
   solid?: SolidBackend;
   lws?: LWS;
+  sai?: SAI;
   onedrive?: OneDrive;
   nextgraph?: NextGraph;
   atomic?: Atomic;
   _lwsPreviousRemote?: Remote;
+  _saiPreviousRemote?: Remote;
 
   /**
    * @internal
@@ -554,6 +559,7 @@ export class RemoteStorage {
       if (backendType === 'dropbox' || backendType === 'googledrive' ||
           (backendType === 'solid' && (this.constructor as typeof RemoteStorage).Solid) ||
           (backendType === 'lws' && (this.constructor as typeof RemoteStorage).LWS) ||
+          (backendType === 'sai' && (this.constructor as typeof RemoteStorage).SAI) ||
           (backendType === 'onedrive' && (this.constructor as typeof RemoteStorage).OneDrive) ||
           (backendType === 'nextgraph' && (this.constructor as typeof RemoteStorage).NextGraph) ||
           (backendType === 'atomic' && (this.constructor as typeof RemoteStorage).Atomic?._rs_supported())) {
@@ -995,7 +1001,7 @@ export class RemoteStorage {
   /**
    * @internal
    */
-  setBackend (backendType?: 'remotestorage' | 'dropbox' | 'googledrive' | 'solid' | 'lws' | 'onedrive' | 'nextgraph' | 'atomic'): void {
+  setBackend (backendType?: 'remotestorage' | 'dropbox' | 'googledrive' | 'solid' | 'lws' | 'onedrive' | 'nextgraph' | 'atomic' | 'sai'): void {
     this.backend = backendType;
 
     if (hasLocalStorage) {

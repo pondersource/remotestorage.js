@@ -1,8 +1,12 @@
 const base = require('@playwright/test');
 const { startApp } = require('./app-server.cjs');
 
-const { expect } = base;
+// A slow server needs more time for the same steps: 3 means three times as long.
+const PATIENCE = Number(process.env.STORAGE_TEST_PATIENCE || 1);
 const SETTLE = 30000;
+const expect = Object.assign((...args) => base.expect(...args), base.expect, {
+  poll: (read, { timeout = 5000, ...options } = {}) => base.expect.poll(read, { ...options, timeout: timeout * PATIENCE })
+});
 
 /** One browser profile with the test app connected to one storage account. */
 class Device {
@@ -42,7 +46,7 @@ class Device {
     return page;
   }
 
-  async ready(page = this.page) { await page.waitForFunction(() => window.driverReady === true, null, { timeout: SETTLE }); }
+  async ready(page = this.page) { await page.waitForFunction(() => window.driverReady === true, null, { timeout: SETTLE * PATIENCE }); }
 
   connected(page = this.page) { return page.evaluate(() => !!window.rs?.remote?.connected).catch(() => false); }
 

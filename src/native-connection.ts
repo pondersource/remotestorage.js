@@ -6,7 +6,7 @@
  * It reaches everything that the user let this app use on that backend. The
  * module that receives it is responsible for checking `remoteStorage.access`.
  */
-export type NativeConnection = NativeLWS | NativeNextGraph | NativeAtomic;
+export type NativeConnection = NativeLWS | NativeSAI | NativeNextGraph | NativeAtomic;
 
 /** An LWS container, with a fetch that signs in and refreshes its token. */
 export interface NativeLWS {
@@ -14,6 +14,28 @@ export interface NativeLWS {
   /** Only requests to the origin of the connected storage are allowed. */
   fetch(url: string | URL, init?: RequestInit): Promise<Response>;
   root: string;
+}
+
+/** One place with records of one kind, in the storage of the user or of someone who shared with them. */
+export interface SAIRegistration {
+  /** The container. POST a record to it with a UUID as `Slug`. */
+  registration: string;
+  storage: string;
+  shapeTree: string;
+  owner: string;
+  /** `AllFromRegistry`, `SelectedFromRegistry` or `Inherited`. */
+  scope: string;
+  /** Any of `read`, `create`, `modify` and `delete`. */
+  actions: string[];
+}
+
+/** The data registrations that the user's authorization agent gave this app access to. */
+export interface NativeSAI {
+  backend: 'sai';
+  webId: string;
+  registrations: SAIRegistration[];
+  /** Only requests to the storages of these registrations are allowed. */
+  fetch(url: string | URL, init?: RequestInit): Promise<Response>;
 }
 
 /** Graph documents in the user's NextGraph private store. */
