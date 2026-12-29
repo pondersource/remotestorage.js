@@ -1,7 +1,7 @@
 const { spawn } = require('node:child_process');
 const { existsSync } = require('node:fs');
 const { createRequire } = require('node:module');
-const { join, resolve } = require('node:path');
+const { join, resolve, sep } = require('node:path');
 
 const directory = resolve(process.env.STORAGE_SERVERS_DIR || join(__dirname, 'servers'));
 
@@ -12,6 +12,18 @@ serverModule.directory = directory;
 serverModule.path = name => join(directory, 'node_modules', name);
 serverModule.missing = name => existsSync(serverModule.path(name)) ? undefined
   : name + ' is not installed. Run `npm run test:storage:servers`.';
+
+/**
+ * Load a package again, with its own state. google-drive-mock and
+ * microsoft-onedrive-mock keep one account per process in a global, and the
+ * tests need one for every person.
+ */
+function freshServerModule(name) {
+  const own = serverModule.path(name) + sep;
+  const load = createRequire(join(directory, 'package.json'));
+  for (const file of Object.keys(load.cache)) { if (file.startsWith(own)) { delete load.cache[file]; } }
+  return load(name);
+}
 
 /**
  * Run a server in its own process and wait until `url` answers.
@@ -40,4 +52,4 @@ async function startProcess(command, args, { url, timeout = 60000, ...options })
   throw new Error(command + ' did not start.\n' + output);
 }
 
-module.exports = { serverModule, startProcess };
+module.exports = { serverModule, freshServerModule, startProcess };

@@ -38,5 +38,8 @@ module.exports = {
   // The wallet talks to its broker. The app itself makes no storage requests.
   isStorage: (url, { origin }) => url.startsWith(origin + '/broker/'),
 
+  skip: {
+    'the other browser deletes the file while an upload is on its way': 'This storage accepts both changes, and an edit then beats a deletion.'
+  },
   known: {}
 };

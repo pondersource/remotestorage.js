@@ -87,5 +87,8 @@ module.exports = {
     await device.context.setOffline(false);
   },
 
+  skip: {
+    'the other browser deletes the file while an upload is on its way': 'This storage accepts both changes, and an edit then beats a deletion.'
+  },
   known: {}
 };

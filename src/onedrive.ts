@@ -346,22 +346,26 @@ class OneDrive extends RemoteBase implements Remote {
     if (options.ifMatch) { headers.set('If-Match', this.addQuotes(options.ifMatch)); }
     const createOnly = options.ifNoneMatch === '*';
     if (options.ifNoneMatch && !createOnly) { throw new Error('Unsupported OneDrive write condition.'); }
-    const write = async (encoded: string, fail: boolean) => {
+    const write = async (address: string) => {
       this.assertGeneration(generation);
-      return this.send(childPath(parent, encoded) + ':/content' +
-        (fail ? '?@microsoft.graph.conflictBehavior=fail' : ''), { method: 'PUT', headers, body: payload });
+      return this.send(address, { method: 'PUT', headers, body: payload });
     };
+    // Fail atomically on a name collision instead of silently replacing it.
+    const create = (encoded: string) => write(childPath(parent, encoded) + ':/content?@microsoft.graph.conflictBehavior=fail');
     const found = await this.child(parent, name);
     if (!found.response.ok && found.response.status !== 404) { return { statusCode: found.response.status }; }
     if (found.item ? createOnly : options.ifMatch) { return { statusCode: 412 }; }
     let response: Response;
-    if (found.item) { response = await write(found.item.name, false); }
-    else {
-      // Fail atomically on a name collision instead of silently replacing it.
-      response = await write(encodeName(name), true);
+    if (found.item) {
+      // Not by name: when another device has just deleted the file, that would
+      // create it again, in spite of If-Match.
+      response = await write(itemPath(found.item.id) + '/content');
+      if (response.status === 404 && options.ifMatch) { return { statusCode: 412 }; }
+    } else {
+      response = await create(encodeName(name));
       if (response.status === 409) {
         const taken = await this.fetchItem(childPath(parent, encodeName(name)));
-        if (taken.item && isOther(taken.item, name)) { response = await write(alternateName(name), true); }
+        if (taken.item && isOther(taken.item, name)) { response = await create(alternateName(name)); }
       }
       if (response.status === 409) { return { statusCode: 412 }; }
     }

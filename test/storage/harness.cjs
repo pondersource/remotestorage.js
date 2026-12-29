@@ -89,7 +89,7 @@ class Device {
       } catch (error) {
         // The page was closed or reloaded while the request was running.
         await route.abort().catch(() => undefined);
-        if (!/closed|disposed|handled|aborted/i.test(error.message)) { throw error; }
+        if (!/closed|disposed|handled|aborted|Test ended/i.test(error.message)) { throw error; }
       }
     });
   }

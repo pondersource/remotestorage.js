@@ -25,7 +25,17 @@ const PATH_PREFIX = '/remotestorage';
 const GD_DIR_MIME_TYPE = 'application/vnd.google-apps.folder';
 const RS_DIR_MIME_TYPE = 'application/json; charset=UTF-8';
 
+// Google's limit for sending a file and its metadata in one request.
+const MULTIPART_LIMIT = 5 * 1000 * 1000;
+
 class ListingChangedError extends Error {}
+
+/** The bytes to send for a document. JSON can also be given as an object. */
+function uploadBody (body, contentType: string) {
+  return contentType.match(/^application\/json/) && typeof body !== 'string' &&
+    !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body) &&
+    !(typeof Blob !== 'undefined' && body instanceof Blob) ? JSON.stringify(body) : body;
+}
 
 interface DriveListItem { id: string; title: string; etag: string; mimeType: string; fileSize?: string; }
 
@@ -504,6 +514,19 @@ class GoogleDrive extends RemoteBase implements Remote {
 
     if (options && options.ifMatch) {
       headers['If-Match'] = this.addQuotes(options.ifMatch);
+
+      // A resumable upload takes two requests. Google does not promise to check
+      // the condition again when the content arrives, and by then another device
+      // may have changed the file. One request leaves no such gap.
+      const boundary = 'rs-' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+      const parts = new Blob(['--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(metadata) +
+        '\r\n--' + boundary + '\r\nContent-Type: ' + contentType + '\r\n\r\n',
+      uploadBody(body, contentType), '\r\n--' + boundary + '--']);
+      if (parts.size <= MULTIPART_LIMIT) {
+        return this._request('PUT', BASE_URL + '/upload/drive/v2/files/' + encodeURIComponent(id) + '?uploadType=multipart', {
+          body: parts, headers: { ...headers, 'Content-Type': 'multipart/related; boundary=' + boundary }
+        });
+      }
     }
 
     return this._request('PUT', BASE_URL + '/upload/drive/v2/files/' + encodeURIComponent(id) + '?uploadType=resumable', {
@@ -564,9 +587,7 @@ class GoogleDrive extends RemoteBase implements Remote {
       return Promise.reject(new Error('Invalid Google Drive upload session URL.'));
     }
     return this._request('PUT', location, {
-      body: contentType.match(/^application\/json/) && typeof body !== 'string' &&
-        !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body) &&
-        !(typeof Blob !== 'undefined' && body instanceof Blob) ? JSON.stringify(body) : body,
+      body: uploadBody(body, contentType),
       headers: ifMatch ? { 'If-Match': this.addQuotes(ifMatch) } : {}
     });
   }

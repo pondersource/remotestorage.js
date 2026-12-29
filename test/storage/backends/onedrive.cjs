@@ -1,8 +1,10 @@
-const { startOneDrive } = require('../servers/onedrive-fake.cjs');
+const { startOneDrive } = require('../servers/onedrive.cjs');
+const { serverModule } = require('../servers.cjs');
 
 module.exports = {
-  server: 'A fake of the Microsoft Graph and sign-in requests that rs.js makes (servers/onedrive-fake.cjs)',
+  server: 'microsoft-onedrive-mock 1.1.1, an open source copy of Microsoft Graph for OneDrive. The sign-in page is ours.',
 
+  unavailable: () => serverModule.missing('microsoft-onedrive-mock'),
   start: ({ workerIndex }) => startOneDrive(18900 + workerIndex),
   stop: handle => handle.close(),
   createAccount: handle => handle.createAccount(),
@@ -24,7 +26,7 @@ module.exports = {
   // The access token lives in memory, so every page load needs a new sign-in.
   keepsLogin: false,
 
-  isStorage: (url, { hosts }) => hosts.includes(new URL(url).hostname),
+  isStorage: (url, handle) => handle.isHost(new URL(url).hostname),
   // A lost or refused write should hit the document, not the creation of its folder or the sign-in.
   isWrite: request => ['PUT', 'DELETE'].includes(request.method()),
   rewrite: (url, { origin }) => origin + url.slice('https:/'.length),

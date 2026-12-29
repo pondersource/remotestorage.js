@@ -229,16 +229,20 @@ describe('OneDrive experimental backend', function() {
 
   it('sends compare-and-swap conditions and exposes create/update conflicts', async function() {
     const f = fixture(); await f.backend.connect();
-    f.routes.set(item + encodeName('note') + ':/content', init => {
+    const byId = 'https://graph.microsoft.com/v1.0/me/drive/items/note/content';
+    f.routes.set(byId, init => {
       expect(new Headers(init.headers).get('If-Match')).to.equal('"old"');
       return json(null, 412);
     });
     let conditional = 0;
     f.routes.set(item + encodeName('note'), () => json({ id: 'note', name: encodeName('note'), eTag: '"newer"' }));
-    const content = f.routes.get(item + encodeName('note') + ':/content');
-    f.routes.set(item + encodeName('note') + ':/content', init => { conditional++; return content(init); });
+    const content = f.routes.get(byId);
+    f.routes.set(byId, init => { conditional++; return content(init); });
     expect((await f.backend.put('/note', 'new', 'text/plain', { ifMatch: 'old' })).statusCode).to.equal(412);
     expect(conditional).to.equal(1);
+    // Deleted by another device after the lookup.
+    f.routes.set(byId, () => json(null, 404));
+    expect((await f.backend.put('/note', 'new', 'text/plain', { ifMatch: 'old' })).statusCode).to.equal(412);
     f.routes.set(item + encodeName('note'), () => json(null, 404));
     f.routes.set(item + encodeName('note') + ':/content?@microsoft.graph.conflictBehavior=fail', () => json(null, 409));
     expect((await f.backend.put('/note', 'new', 'text/plain', { ifMatch: 'old' })).statusCode).to.equal(412);
@@ -295,14 +299,11 @@ describe('OneDrive experimental backend', function() {
     let own;
     f.routes.set(item + encodeName('Team H'), () => json(other));
     f.routes.set(item + alternateName('Team H'), () => own ? json(own) : json(null, 404));
-    f.routes.set(item + encodeName('Team H') + ':/content', init => {
-      expect(new Headers(init.headers).get('If-Match')).to.equal('"h1"'); return json(null, 412);
-    });
     f.routes.set(item + encodeName('Team H') + ':/content?@microsoft.graph.conflictBehavior=fail', () => json(null, 409));
     f.routes.set(item + alternateName('Team H') + ':/content?@microsoft.graph.conflictBehavior=fail', () => {
       own = { id: 'h', name: alternateName('Team H'), eTag: '"h1"' }; writes.push('create'); return json(own, 201);
     });
-    f.routes.set(item + alternateName('Team H') + ':/content', () => { own.eTag = '"h2"'; writes.push('update'); return json(own); });
+    f.routes.set('https://graph.microsoft.com/v1.0/me/drive/items/h/content', () => { own.eTag = '"h2"'; writes.push('update'); return json(own); });
     f.routes.set('https://graph.microsoft.com/v1.0/me/drive/items/h', () => { own = undefined; writes.push('delete'); return json(null, 204); });
 
     expect((await f.backend.get('/Team H')).statusCode).to.equal(404);

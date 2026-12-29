@@ -464,6 +464,27 @@ test.describe('two browsers', () => {
     await second.receives('shared.txt', 'mine and theirs');
   });
 
+  // Whatever the first browser checked before, is out of date when its upload arrives.
+  for (const [action, text] of [['edits', 'theirs'], ['deletes', undefined]]) {
+    test('the other browser ' + action + ' the file while an upload is on its way', async ({ connect }) => {
+      const { first, second } = await roundTrip(connect, 'shared.txt', 'base');
+      let done;
+      await first.setFault(async ({ write }) => {
+        if (write) { await (done ||= changeAndSettle(second)); }
+        return false;
+      });
+      const changeAndSettle = async device => {
+        await (text ? device.store('shared.txt', text) : device.call('remove', 'shared.txt'));
+        await device.settle();
+      };
+      await first.store('shared.txt', 'mine');
+      expect(await hearsConflict(first)).toMatchObject({ path: 'shared.txt', oldValue: { text: 'mine' } });
+      await first.settle();
+      expect(await first.text('shared.txt')).toBe(text);
+      await second.receives('shared.txt', text);
+    });
+  }
+
   test('the answer to an upload is lost, and then the other browser changes the file', async ({ connect }) => {
     const { first, second } = await roundTrip(connect, 'shared.txt', 'base');
     const lost = await first.loseNextAnswer();
