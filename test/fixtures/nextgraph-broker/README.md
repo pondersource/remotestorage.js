@@ -21,8 +21,9 @@ Findings that matter to anyone who runs a broker, seen with these tests:
 - Until the broker has a user, it refuses every invitation except the setup link in its own
   log. `--admin` does not add that user, so `start.sh` does it with `ngcli`.
 - An invitation made with `--multi` still works only once.
-- When the broker refuses a new wallet, the wallet page says "Your wallet is open" all the
-  same. The data then exists only in that browser tab. Other devices get `RepoNotFound`.
+- When the broker refuses a new wallet, no page shows an error: NextGraph's own login page
+  says "Wallet opened for" the app, and the page that we added says "Your wallet is open".
+  The data then exists only in that browser tab. Other devices get `RepoNotFound`.
 - The addresses `localhost:14400` and `127.0.0.1:3033` are compiled into the pages
   (`NG_DEV3`). For a public server, build them with `NG_REDIR_SERVER` and `NG_ENV_ALT`
   instead. That has not been tested here.
