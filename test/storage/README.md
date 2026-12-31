@@ -22,6 +22,7 @@ step, for a slow server.
 | Project | Server | Install |
 | --- | --- | --- |
 | `remotestorage` | Real: Armadietto 0.6.7 | `npm run test:storage:servers` |
+| `perkeep` | Real: Armadietto with its documents in a real Perkeep | Set `ARMADIETTO_PERKEEP_DIR` to a checkout of pondersource/armadietto that has the Perkeep store, after `npm ci` there. Set `PERKEEPD` to the program that `go install ./server/perkeepd` builds in a checkout of perkeep/perkeep. |
 | `solid` | Real: Community Solid Server 7.3.1, with its own login | `npm run test:storage:servers` |
 | `lws` | Real: ebremer/lws-server with our two patches, without a login | JDK 25 and the build in `test/fixtures/lws-server/README.md`. Set `LWS_SERVER_DIR` to the checkout, and `LWS_JAVA_HOME` if `java` is older. |
 | `sai` | Real: hackers4peace/sai-js with our patch, and its own login | `test/storage/servers/sai/setup.sh` (needs Docker), see the README there |
