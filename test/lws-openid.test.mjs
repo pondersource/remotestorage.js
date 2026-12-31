@@ -14,7 +14,7 @@ async function fixture(t, overrides = {}) {
   let navigated, current = redirectUri;
   const store = { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
   Object.defineProperty(globalThis, 'sessionStorage', { value: store, configurable: true });
-  globalThis.window = { location: { get href() { return current; }, origin: 'https://app.example', assign(url) { navigated = new URL(url); } }, history: { state: null, replaceState(_state, _title, url) { current = url; } } };
+  globalThis.window = { location: { get href() { return current; }, origin: 'https://app.example', assign(url) { navigated = new URL(url); }, replace(url) { this.replaced = true; navigated = new URL(url); } }, history: { state: null, replaceState(_state, _title, url) { current = url; } } };
   t.after(() => { globalThis.fetch = oldFetch; globalThis.window = oldWindow; if (oldSession) Object.defineProperty(globalThis, 'sessionStorage', oldSession); else delete globalThis.sessionStorage; });
   globalThis.fetch = async (url, init) => {
     calls.push({ url: String(url), init });
@@ -37,7 +37,7 @@ async function fixture(t, overrides = {}) {
     throw new Error('Unexpected URL: ' + url);
   };
   const openid = () => new OpenID({ issuer, clientId, redirectUri });
-  return { values, calls, openid, callback(state = navigated.searchParams.get('state')) {
+  return { values, calls, openid, visit(url) { current = url; }, callback(state = navigated.searchParams.get('state')) {
     current = redirectUri + '&code=code-123&state=' + state + '&iss=' + encodeURIComponent(issuer);
     return current;
   }, get navigation() { return navigated; }, get current() { return current; } };
@@ -52,7 +52,7 @@ test('PKCE redirect resumes after reload and exchanges a validated signed ID Tok
   assert.ok(![...f.values.values()].join('').includes('oidc-access-token'));
   const afterReload = f.openid();
   assert.equal(OpenID.isRedirect(f.callback()), true);
-  assert.deepEqual(await afterReload.handleIncomingRedirect(f.callback()), context);
+  assert.deepEqual(await afterReload.handleIncomingRedirect(f.callback()), { context, subject: 'https://identity.example/alice' });
   assert.equal(f.values.size, 0);
   const credential = await afterReload.get({ ...context, interactive: false });
   assert.equal(credential.type, 'urn:ietf:params:oauth:token-type:id_token');
@@ -60,6 +60,43 @@ test('PKCE redirect resumes after reload and exchanges a validated signed ID Tok
   assert.equal(f.current, redirectUri);
   afterReload.clear();
   await assert.rejects(afterReload.get({ ...context, interactive: false }), /expired/);
+});
+
+const silent = { ...context, interactive: false, silent: true };
+
+test('a silent sign-in shows nothing to the user and returns to the page it started from', async t => {
+  const f = await fixture(t);
+  const events = [];
+  globalThis.window.dispatchEvent = event => events.push(event.type);
+  globalThis.window.PopStateEvent = globalThis.PopStateEvent = class { constructor(type) { this.type = type; } };
+  t.after(() => { delete globalThis.PopStateEvent; });
+  f.visit('https://app.example/notes/3');
+  await assert.rejects(f.openid().get(silent), error => error.redirecting === true);
+  assert.equal(f.navigation.searchParams.get('prompt'), 'none');
+  assert.equal(globalThis.window.location.replaced, true);
+  assert.equal((await f.openid().handleIncomingRedirect(f.callback())).subject, 'https://identity.example/alice');
+  assert.equal(f.current, 'https://app.example/notes/3');
+  assert.deepEqual(events, ['popstate']);
+});
+
+test('a refused silent sign-in is not an error', async t => {
+  const f = await fixture(t);
+  await assert.rejects(f.openid().get(silent));
+  const url = f.callback().replace('code=code-123', 'error=login_required');
+  assert.deepEqual(await f.openid().handleIncomingRedirect(url), { context: silent, subject: undefined });
+  assert.equal(f.calls.filter(call => call.url.endsWith('/token')).length, 0);
+  assert.equal(f.values.size, 0);
+});
+
+test('only a silent sign-in that did not return is dropped', async t => {
+  const f = await fixture(t);
+  assert.equal(OpenID.dropUnfinishedSilent(), false);
+  await assert.rejects(f.openid().get(context));
+  assert.equal(OpenID.dropUnfinishedSilent(), false);
+  assert.equal(f.values.size, 1);
+  await assert.rejects(f.openid().get(silent));
+  assert.equal(OpenID.dropUnfinishedSilent(), true);
+  assert.equal(OpenID.dropUnfinishedSilent(), false);
 });
 
 test('unrelated OAuth responses are ignored without consuming pending state', async t => {

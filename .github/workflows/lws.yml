@@ -93,3 +93,9 @@ jobs:
         env:
           LWS_CSS_SERVER_DIR: .css-lws
         run: node --test test/lws-css-auth.test.mjs
+      - run: npm run test:storage:build
+      - run: npx playwright install --with-deps chromium
+      - name: A reload keeps a real CSS-LWS sign-in
+        env:
+          LWS_CSS_SERVER_DIR: .css-lws
+        run: node --test test/lws-css-reload.test.mjs

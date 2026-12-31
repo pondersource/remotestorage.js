@@ -411,6 +411,19 @@ function base64Urlencode(str) {
       .replace(/=+$/, '');
 }
 
+/** Go back to an address of this app after a sign-in elsewhere, and tell its router. */
+export function restoreAppLocation(address: string): void {
+  const url = new URL(window.location.href), saved = new URL(address, url);
+  if (saved.origin !== url.origin || !window.history) { return; }
+  window.history.replaceState(window.history.state, '', saved.href);
+  if (url.hash !== saved.hash && typeof window.HashChangeEvent === 'function') {
+    window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL: url.href, newURL: saved.href }));
+  }
+  if (typeof window.PopStateEvent === 'function') {
+    window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+  }
+}
+
 /*
  * Apply mixins to an object
  *

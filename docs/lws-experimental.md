@@ -43,12 +43,34 @@ The widget adds LWS only when `remoteStorage.lws` exists, retains its current
 provider chooser and asks for a **Storage address**. It uses no new logo.
 The existing fork's Solid screen asks for an identity provider; it is unchanged.
 
+## Staying signed in after a reload
+
+`handleIncomingRedirect()` also continues the sign-in from before a reload, the
+way the Solid backend does. Tokens are never stored, so the browser goes to the
+identity provider with `prompt=none` and straight back, without anything to
+click, and the app returns to the address it was on (its router gets `popstate`
+and `hashchange`). This works for as long as the user is signed in at the
+provider: 14 days at the Community Solid Server, when "Stay logged in" is on.
+
+- Before it leaves the page, rs.js checks that the storage and the provider
+  answer. If they do not, the app continues with its cache and the next page load
+  tries again.
+- If the provider wants the user to do something, or another user is signed in
+  there by now, the app is not connected and rs.js does not try again until the
+  user connects.
+- When it returns `false` the page may be about to go to the provider.
+- The ID Token is not renewed in an open page. When it has expired (an hour at
+  the Community Solid Server) and the access token too, sync stops until a reload.
+- An app with its own credential provider still calls `connect()` itself.
+
+## State
+
 Implemented:
 
 - Storage/resource URL discovery, StorageRoot and protected-resource metadata.
 - Exact authorization-server issuer validation and OAuth token exchange for the
   canonical storage audience. Access tokens stay in memory and are renewed using
-  the credential provider before expiration. There is no implicit login redirect.
+  the credential provider before expiration. Only a page load can redirect by itself.
 - Public access, JSON and binary reads, paginated container listings with real
   member ETags, conditional update and delete requests, and disconnect cancellation.
 - Backend feature registration, selection persistence, and existing widget integration.
@@ -108,7 +130,8 @@ Legacy/unowned records remain readable/exportable rather than being guessed
 dead or adopted over pending bytes. The adapter never silently overwrites an
 unknown file or loops through create attempts without reviewed readback.
 
-For connection settings, only the original storage address persists in localStorage. The single-use
+For connection settings, only the original storage address and the user's identifier (the ID Token
+subject) persist in localStorage. The single-use
 OpenID state/verifier live in sessionStorage across the redirect and expire
 after ten minutes. ID Tokens and LWS access tokens remain in memory.
 

@@ -10,7 +10,7 @@ const SETTINGS_KEY = 'remotestorage:lws';
 const EXCHANGE = 'urn:ietf:params:oauth:grant-type:token-exchange';
 type Discovery = Awaited<ReturnType<typeof discoverLWS>>;
 type LWSCredentialProvider = (context: {
-  storage: string; authorizationServer: string; metadata: any; interactive?: boolean;
+  storage: string; authorizationServer: string; metadata: any; interactive?: boolean; silent?: boolean;
 }) => Promise<{ token: string; type: string }>;
 
 /** Whether this path can be the end of a URL as it is. Other names only exist in the index. */
@@ -47,6 +47,8 @@ class LWS extends RemoteBase implements Remote {
   private indexOnly = false;
   private openID: LWSOpenID;
   private openIDOptions: string;
+  /** Who signed in here, so that a reload can continue without asking. */
+  private subject: string;
 
   constructor(rs) {
     super(rs);
@@ -76,13 +78,27 @@ class LWS extends RemoteBase implements Remote {
     this.openID = new LWSOpenID(options);
     this.openIDOptions = signature;
     this.setCredentialProvider(context => this.openID.get({ storage: context.storage,
-      authorizationServer: context.authorizationServer, storageURL: this.storageURL, interactive: context.interactive }));
+      authorizationServer: context.authorizationServer, storageURL: this.storageURL,
+      interactive: context.interactive, silent: context.silent }));
   }
 
+  /**
+   * Call on startup. Finishes a sign-in, or continues the one from before a reload.
+   * To continue, the browser goes to the identity provider and straight back.
+   */
   async handleIncomingRedirect(): Promise<boolean> {
     if (!this.openID) { return false; }
-    const context = await this.openID.handleIncomingRedirect();
-    if (!context) { return false; }
+    const signIn = await this.openID.handleIncomingRedirect();
+    if (!signIn) { return this.resume(); }
+    const { context, subject } = signIn;
+    // The provider can have another user by now, who must not continue in this storage unasked.
+    if (context.silent && (!subject || subject !== this.subject)) {
+      this.openID.clear();
+      this.subject = undefined;
+      this.remember();
+      return false;
+    }
+    this.subject = subject;
     this.setStorageURL(context.storageURL);
     // Rediscovery must still bind to the same storage and authorization server.
     const fresh = await discoverLWS(this.storageURL, { fetch: this.request });
@@ -92,6 +108,23 @@ class LWS extends RemoteBase implements Remote {
     }
     await this.connect();
     return true;
+  }
+
+  private async resume(): Promise<boolean> {
+    if (this.rs.backend !== 'lws' || this.connected || !this.subject || !this.storageURL) { return false; }
+    if (LWSOpenID.dropUnfinishedSilent()) { return false; }
+    try {
+      await this.open({ silent: true });
+      return true;
+    } catch (error) {
+      // Without a network the app continues with its cache, and the next page load tries again.
+      if (!error.redirecting) { console.warn('Could not continue the LWS sign-in: ' + error.message); }
+      return false;
+    }
+  }
+
+  private remember(): void {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ href: this.storageURL, subject: this.subject })); } catch { /* unavailable */ }
   }
 
   configure(settings: RemoteSettings): void {
@@ -104,7 +137,7 @@ class LWS extends RemoteBase implements Remote {
     }
     if (settings.userAddress === null) {
       if (this.openID) { this.openID.clear(); }
-      this.storageURL = this.href = this.userAddress = undefined;
+      this.storageURL = this.href = this.userAddress = this.subject = undefined;
       this.discovery = undefined;
       this.paths = undefined;
       try { localStorage.removeItem(SETTINGS_KEY); } catch { /* unavailable */ }
@@ -113,7 +146,8 @@ class LWS extends RemoteBase implements Remote {
     }
   }
 
-  private async authenticate(discovery: Discovery, generation: number, interactive = false): Promise<void> {
+  private async authenticate(discovery: Discovery, generation: number,
+    mode: { interactive?: boolean; silent?: boolean } = {}): Promise<void> {
     if (!discovery.authorizationServers.length) { return; }
     if (!this.credentialProvider) {
       throw new Error('This LWS storage requires sign-in. Configure lws.setCredentialProvider() for its authentication suite.');
@@ -137,7 +171,7 @@ class LWS extends RemoteBase implements Remote {
     if (endpoint.origin !== issuerURL.origin || endpoint.username || endpoint.password || endpoint.hash) {
       throw new Error('LWS token endpoint must be on the advertised issuer origin.');
     }
-    const credential = await this.credentialProvider({ storage: discovery.storage, authorizationServer: issuer, metadata, interactive });
+    const credential = await this.credentialProvider({ storage: discovery.storage, authorizationServer: issuer, metadata, ...mode });
     if (!credential?.token || !credential.type) { throw new Error('No LWS authentication credential was supplied.'); }
     if (metadata.subject_token_types_supported && !metadata.subject_token_types_supported.includes(credential.type)) {
       throw new Error('The LWS server does not support this credential type.');
@@ -161,7 +195,9 @@ class LWS extends RemoteBase implements Remote {
     this.expires = Date.now() + result.expires_in * 1000;
   }
 
-  async connect(): Promise<void> {
+  async connect(): Promise<void> { await this.open({ interactive: true }); }
+
+  private async open(mode: { interactive?: boolean; silent?: boolean }): Promise<void> {
     if (this.rs.remote.connected) { throw new Error('Disconnect the current storage before connecting LWS.'); }
     if (!this.storageURL) { throw new Error('Enter an LWS storage URL.'); }
     if (this.openID) { this.openID.cancelPending(); }
@@ -169,7 +205,7 @@ class LWS extends RemoteBase implements Remote {
     this.expires = 0;
     const generation = ++this.generation;
     const discovery = await discoverLWS(this.storageURL, { fetch: this.request });
-    await this.authenticate(discovery, generation, true);
+    await this.authenticate(discovery, generation, mode);
     if (generation !== this.generation) { throw new Error('LWS connection was cancelled.'); }
     this.discovery = discovery;
     this.href = discovery.root;
@@ -198,7 +234,7 @@ class LWS extends RemoteBase implements Remote {
     } else {
       this._emit('connected');
     }
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ href: this.storageURL })); } catch { /* unavailable */ }
+    this.remember();
   }
 
   /**
@@ -395,12 +431,22 @@ class LWS extends RemoteBase implements Remote {
   static isRedirect(url: string): boolean { return LWSOpenID.isRedirect(url); }
 
   static _rs_init(rs): void {
+    // Disconnecting starts all features again. What the app configured stays.
+    const previous: LWS = rs.lws;
     rs.lws = new LWS(rs);
+    if (previous?.openIDOptions) {
+      rs.lws.configureOpenID(JSON.parse(previous.openIDOptions));
+    } else if (previous?.credentialProvider) {
+      rs.lws.setCredentialProvider(previous.credentialProvider);
+    }
     if (rs.backend === 'lws') {
       rs._lwsPreviousRemote = rs.remote;
       rs.remote = rs.lws;
-      // Restore only the address. Authentication is explicit, never a silent redirect.
-      try { const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY)); if (saved?.href) { rs.lws.setStorageURL(saved.href); } } catch { /* unavailable */ }
+      // Only who signed in where. handleIncomingRedirect() gets new tokens.
+      try {
+        const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+        if (saved?.href) { rs.lws.setStorageURL(saved.href); rs.lws.subject = saved.subject; }
+      } catch { /* unavailable */ }
     }
   }
 

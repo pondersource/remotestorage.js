@@ -153,7 +153,7 @@ test('a callback revalidates a public-root issuer before completing the connecti
   const context = { storage, storageURL: storage, authorizationServer: issuer };
   routes.set('https://pods.example/.well-known/oauth-protected-resource/data/', () =>
     response({ resource: root, authorization_servers: [issuer] }));
-  backend.openID = { handleIncomingRedirect: async () => context, cancelPending() {}, clear() {} };
+  backend.openID = { handleIncomingRedirect: async () => ({ context, subject: 'https://id.example/alice' }), cancelPending() {}, clear() {} };
   backend.setCredentialProvider(async () => ({ token: 'validated-subject', type: 'jwt' }));
   assert.equal(await backend.handleIncomingRedirect(), true);
   assert.equal(backend.connected, true);
@@ -167,9 +167,69 @@ test('a callback refuses an issuer changed in public-root metadata', async () =>
   let cleared = false;
   routes.set('https://pods.example/.well-known/oauth-protected-resource/data/', () =>
     response({ resource: root, authorization_servers: ['https://other.example'] }));
-  backend.openID = { handleIncomingRedirect: async () => context, clear() { cleared = true; } };
+  backend.openID = { handleIncomingRedirect: async () => ({ context, subject: 'https://id.example/alice' }), clear() { cleared = true; } };
   await assert.rejects(backend.handleIncomingRedirect(), /authorization changed/);
   assert.equal(cleared, true);
   assert.equal(backend.connected, false);
   assert.equal(calls.some(call => call.url.endsWith('/token')), false);
+});
+
+function signedInBefore(t, saved = { href: storage, subject: 'https://id.example/alice' }) {
+  const values = new Map([['remotestorage:lws', JSON.stringify(saved)]]);
+  const store = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
+  const before = ['localStorage', 'sessionStorage'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  for (const [name] of before) { Object.defineProperty(globalThis, name, { value: store, configurable: true }); }
+  t.after(() => { for (const [name, old] of before) { if (old) { Object.defineProperty(globalThis, name, old); } else { delete globalThis[name]; } } });
+  const f = fixture(true);
+  f.rs.backend = 'lws';
+  LWS._rs_init(f.rs);
+  f.rs.lws.request = f.backend.request;
+  return { ...f, lws: f.rs.lws, settings: () => JSON.parse(values.get('remotestorage:lws')), values };
+}
+
+test('a page load continues only a sign-in that this browser had', async t => {
+  const { lws } = signedInBefore(t, { href: storage });
+  const asked = [];
+  lws.openID = { handleIncomingRedirect: async () => undefined, cancelPending() {} };
+  lws.setCredentialProvider(async context => { asked.push(context); throw Object.assign(new Error('Redirecting'), { redirecting: true }); });
+  assert.equal(await lws.handleIncomingRedirect(), false);
+  assert.equal(asked.length, 0);
+  lws.subject = 'https://id.example/alice';
+  assert.equal(await lws.handleIncomingRedirect(), false);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].silent, true);
+  assert.equal(asked[0].interactive, undefined);
+});
+
+test('a silent sign-in that did not come back is not repeated at once', async t => {
+  const { lws, values } = signedInBefore(t);
+  let asked = 0;
+  lws.openID = { handleIncomingRedirect: async () => undefined, cancelPending() {} };
+  lws.setCredentialProvider(async () => { asked++; throw Object.assign(new Error('Redirecting'), { redirecting: true }); });
+  values.set('remotestorage:lws:openid-pending', JSON.stringify({ context: { silent: true } }));
+  assert.equal(await lws.handleIncomingRedirect(), false);
+  assert.equal(asked, 0);
+});
+
+for (const [name, subject] of [['another user', 'https://id.example/bob'], ['nobody', undefined]]) {
+  test('a silent sign-in as ' + name + ' does not connect, and is not tried again', async t => {
+    const { lws, settings, calls } = signedInBefore(t);
+    let cleared = false;
+    lws.openID = { clear() { cleared = true; }, handleIncomingRedirect: async () => ({ subject,
+      context: { storage, storageURL: storage, authorizationServer: issuer, silent: true } }) };
+    assert.equal(await lws.handleIncomingRedirect(), false);
+    assert.equal(lws.connected, false);
+    assert.equal(cleared, true);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(settings(), { href: storage });
+  });
+}
+
+test('the way to sign in stays configured when rs.js starts its features again', async t => {
+  const { rs, lws } = signedInBefore(t);
+  const provider = async () => ({ token: 'x', type: 'jwt' });
+  lws.setCredentialProvider(provider);
+  LWS._rs_init(rs);
+  assert.notEqual(rs.lws, lws);
+  assert.equal(rs.lws.credentialProvider, provider);
 });

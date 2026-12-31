@@ -4,7 +4,7 @@ import type RemoteStorage from './remotestorage';
 import { RemoteBase } from './remote';
 import type { Remote, RemoteResponse, RemoteSettings } from './remote';
 import config from './config';
-import { cleanPath, decodeText, getJSONFromLocalStorage, localStorageAvailable } from './util';
+import { cleanPath, decodeText, getJSONFromLocalStorage, localStorageAvailable, restoreAppLocation } from './util';
 import SolidStorage from './solid-storage';
 import { SolidNotifications } from './solid-notifications';
 
@@ -386,15 +386,7 @@ export class Solid extends RemoteBase implements Remote {
       const url = new URL(window.location.href);
       const saved = this.appPath === null ? url : new URL(this.appPath, url);
       if (this.appPath === null) { saved.hash = this.appHash; }
-      if (saved.origin === url.origin && window.history) {
-        window.history.replaceState(window.history.state, '', saved.href);
-        if (url.hash !== saved.hash && typeof window.HashChangeEvent === 'function') {
-          window.dispatchEvent(new HashChangeEvent('hashchange', { oldURL: url.href, newURL: saved.href }));
-        }
-        if (typeof window.PopStateEvent === 'function') {
-          window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
-        }
-      }
+      restoreAppLocation(saved.href);
       this.appPath = null;
       this.appHash = null;
       this.saveSettings();
